@@ -25,6 +25,7 @@ export interface SongMetadata {
 export interface QueuedSong extends SongMetadata {
   addedInChannelId: Snowflake;
   requestedBy: string;
+  nightcore?: boolean;
 }
 
 export type AgeRestrictedFallbackResolver = (song: QueuedSong) => Promise<SongMetadata | null>;

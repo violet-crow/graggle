@@ -88,6 +88,7 @@ const makeQueuePlayer = (upcomingCount: number) => {
 };
 
 const makeInteraction = (options: {
+  booleans?: Record<string, boolean>;
   integers?: Record<string, number | null>;
   strings?: Record<string, string | null>;
   subcommand?: string;
@@ -103,7 +104,7 @@ const makeInteraction = (options: {
     options: {
       getInteger: vi.fn((name: string) => options.integers?.[name] ?? null),
       getString: vi.fn((name: string) => options.strings?.[name] ?? null),
-      getBoolean: vi.fn(() => null),
+      getBoolean: vi.fn((name: string) => options.booleans?.[name] ?? null),
       getSubcommand: vi.fn(() => options.subcommand ?? ''),
     },
     reply,
@@ -272,6 +273,23 @@ describe('command metadata', () => {
     const config = new Config().slashCommand.toJSON();
 
     expect(config.default_member_permissions).toBe(PermissionFlagsBits.ManageGuild.toString());
+  });
+});
+
+describe('/play nightcore', () => {
+  it.each([true, false, undefined])('passes nightcore:%s to the queue service', async nightcore => {
+    const addToQueue = vi.fn();
+    const command = new Play(undefined as never, {} as never, {addToQueue} as never);
+    const {interaction} = makeInteraction({
+      booleans: nightcore === undefined ? {} : {nightcore},
+      strings: {query: 'song'},
+    });
+
+    expect(command.slashCommand.toJSON().options).toEqual(expect.arrayContaining([
+      expect.objectContaining({name: 'nightcore', type: 5, required: false}),
+    ]));
+    await command.execute(interaction);
+    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({nightcore: nightcore ?? false}));
   });
 });
 

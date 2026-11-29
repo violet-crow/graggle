@@ -4,6 +4,7 @@ import Player, {MediaSource, QueuedSong, STATUS} from '../services/player.js';
 import getProgressBar from './get-progress-bar.js';
 import {prettyTime} from './time.js';
 import {truncate} from './string.js';
+import {getPlaybackDuration} from './playback-speed.js';
 
 const getMaxSongTitleLength = (title: string) => {
   // eslint-disable-next-line no-control-regex
@@ -11,7 +12,7 @@ const getMaxSongTitleLength = (title: string) => {
   return nonASCII.test(title) ? 28 : 48;
 };
 
-const getSongTitle = ({title, url, offset, source}: QueuedSong, shouldTruncate = false) => {
+const getSongTitle = ({title, url, offset, source, nightcore}: QueuedSong, shouldTruncate = false) => {
   if (source === MediaSource.HLS) {
     return `[${title}](${url})`;
   }
@@ -21,7 +22,8 @@ const getSongTitle = ({title, url, offset, source}: QueuedSong, shouldTruncate =
   const songTitle = shouldTruncate ? truncate(cleanSongTitle, getMaxSongTitleLength(cleanSongTitle)) : cleanSongTitle;
   const youtubeId = url.length === 11 ? url : getYouTubeID(url) ?? '';
 
-  return `[${songTitle}](https://www.youtube.com/watch?v=${youtubeId}${offset === 0 ? '' : '&t=' + String(offset)})`;
+  const mode = nightcore ? ' · Nightcore' : '';
+  return `[${songTitle}](https://www.youtube.com/watch?v=${youtubeId}${offset === 0 ? '' : '&t=' + String(offset)})${mode}`;
 };
 
 const getQueueInfo = (player: Player) => {
@@ -42,8 +44,9 @@ const getPlayerUI = (player: Player) => {
 
   const position = player.getPosition();
   const button = player.status === STATUS.PLAYING ? '⏹️' : '▶️';
-  const progressBar = getProgressBar(10, position / song.length);
-  const elapsedTime = song.isLive ? 'live' : `${prettyTime(position)}/${prettyTime(song.length)}`;
+  const duration = getPlaybackDuration(song);
+  const progressBar = getProgressBar(10, position / duration);
+  const elapsedTime = song.isLive ? 'live' : `${prettyTime(position)}/${prettyTime(Math.round(duration))}`;
   const loop = player.loopCurrentSong ? '🔂' : player.loopCurrentQueue ? '🔁' : '';
   const vol: string = typeof player.getVolume() === 'number' ? `${player.getVolume()!}%` : '';
   return `${button} ${progressBar} \`[${elapsedTime}]\`🔉 ${vol} ${loop}`;
@@ -100,7 +103,7 @@ export const buildQueueEmbed = (player: Player, page: number, pageSize: number):
     .slice(queuePageBegin, queuePageEnd)
     .map((song, index) => {
       const songNumber = index + 1 + queuePageBegin;
-      const duration = song.isLive ? 'live' : prettyTime(song.length);
+      const duration = song.isLive ? 'live' : prettyTime(Math.round(getPlaybackDuration(song)));
 
       return `\`${songNumber}.\` ${getSongTitle(song, true)} \`[${duration}]\``;
     })
@@ -108,7 +111,7 @@ export const buildQueueEmbed = (player: Player, page: number, pageSize: number):
 
   const {artist, thumbnailUrl, playlist, requestedBy} = currentlyPlaying;
   const playlistTitle = playlist ? `(${playlist.title})` : '';
-  const totalLength = player.getQueue().reduce((accumulator, current) => accumulator + current.length, 0);
+  const totalLength = player.getQueue().reduce((accumulator, current) => accumulator + getPlaybackDuration(current), 0);
 
   const message = new EmbedBuilder();
 
@@ -126,7 +129,7 @@ export const buildQueueEmbed = (player: Player, page: number, pageSize: number):
     .setColor(player.status === STATUS.PLAYING ? 'DarkGreen' : 'NotQuiteBlack')
     .setDescription(description)
     .addFields([{name: 'In queue', value: getQueueInfo(player), inline: true}, {
-      name: 'Total length', value: `${totalLength > 0 ? prettyTime(totalLength) : '-'}`, inline: true,
+      name: 'Total length', value: totalLength > 0 ? prettyTime(Math.round(totalLength)) : '-', inline: true,
     }, {name: 'Page', value: `${page} out of ${maxQueuePage}`, inline: true}])
     .setFooter({text: `Source: ${artist} ${playlistTitle}`});
 

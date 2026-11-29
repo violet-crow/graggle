@@ -34,12 +34,35 @@ import debug from '../utils/debug.js';
 import {getGuildSettings} from '../utils/get-guild-settings.js';
 import {buildPlayingMessageEmbed} from '../utils/build-embed.js';
 import {getYouTubeMediaSource, YtDlpMediaUnavailableError} from '../utils/yt-dlp.js';
+import {getPlaybackDuration, getPlaybackSpeed, NIGHTCORE_SPEED} from '../utils/playback-speed.js';
 import {Setting} from '@prisma/client';
 
 export {DEFAULT_VOLUME, MediaSource, STATUS};
 export type {AgeRestrictedFallbackResolver, PlayerEvents, QueuedPlaylist, QueuedSong, SongMetadata};
 
 const FFMPEG_STARTUP_TIMEOUT_MS = 20_000;
+const NIGHTCORE_FILTER = `aresample=48000,asetrate=${Math.round(48_000 * NIGHTCORE_SPEED)},aresample=48000`;
+
+type SourceRange = {seek?: number; to?: number};
+
+const getFfmpegPlaybackOptions = (
+  song: QueuedSong,
+  range: SourceRange,
+  cached: boolean,
+): SourceRange & {audioFilter?: string} => {
+  if (!song.nightcore) {
+    return range;
+  }
+
+  const offset = song.offset ?? 0;
+  const seek = range.seek ?? offset;
+  if (cached) {
+    // The processed file starts at the chapter or track's source offset.
+    return {seek: (seek - offset) / NIGHTCORE_SPEED};
+  }
+
+  return {seek, to: offset + song.length, audioFilter: NIGHTCORE_FILTER};
+};
 
 const sanitizeFfmpegError = (error: unknown) => {
   const detail = error instanceof Error ? error.message : String(error);
@@ -558,11 +581,11 @@ export default class {
       return;
     }
 
-    if (positionSeconds > currentSong.length) {
+    if (positionSeconds > getPlaybackDuration(currentSong)) {
       throw new Error('Seek position is outside the range of the song.');
     }
 
-    let realPositionSeconds = positionSeconds;
+    let realPositionSeconds = positionSeconds * getPlaybackSpeed(currentSong);
     let to: number | undefined;
     if (currentSong.offset !== undefined) {
       realPositionSeconds += currentSong.offset;
@@ -746,7 +769,7 @@ export default class {
     return hasha(url);
   }
 
-  private async getStream(song: QueuedSong, options: {seek?: number; to?: number} = {}): Promise<Readable> {
+  private async getStream(song: QueuedSong, options: SourceRange = {}): Promise<Readable> {
     if (this.status === STATUS.PLAYING) {
       this.stopAudioPlayer();
     } else if (this.status === STATUS.PAUSED) {
@@ -757,21 +780,30 @@ export default class {
       return this.createReadStream({url: song.url, cacheKey: song.url});
     }
 
-    let ffmpegInput: string | null;
     const ffmpegInputOptions: string[] = [];
     let shouldCacheVideo = false;
 
-    const cacheHash = this.getHashForCache(song.url);
+    const offset = song.offset ?? 0;
+    // Each nightcore cache entry contains the processed audio for one source range.
+    const cacheKey = song.nightcore ? JSON.stringify(['nightcore', NIGHTCORE_SPEED, song.url, offset, song.length]) : song.url;
+    const cacheHash = this.getHashForCache(cacheKey);
     const cachedEntry = await this.fileCache.getEntryFor(cacheHash);
-    ffmpegInput = cachedEntry?.path ?? null;
+    let ffmpegInput = cachedEntry?.path;
+
+    const {seek, to, audioFilter} = getFfmpegPlaybackOptions(song, options, Boolean(cachedEntry));
 
     if (!ffmpegInput) {
       const mediaSource = await getYouTubeMediaSource(song.url);
+      if (song.nightcore && mediaSource.isLive) {
+        throw new YtDlpMediaUnavailableError('Nightcore is only available for prerecorded YouTube tracks.');
+      }
+
       ffmpegInput = mediaSource.url;
 
       // Don't cache livestreams or long videos
       const MAX_CACHE_LENGTH_SECONDS = 30 * 60; // 30 minutes
-      shouldCacheVideo = !mediaSource.isLive && song.length < MAX_CACHE_LENGTH_SECONDS && !options.seek;
+      const startsAtBeginning = song.nightcore ? seek === offset : !seek;
+      shouldCacheVideo = !mediaSource.isLive && song.length < MAX_CACHE_LENGTH_SECONDS && startsAtBeginning;
 
       debug(shouldCacheVideo ? 'Caching video' : 'Not caching video');
 
@@ -788,20 +820,21 @@ export default class {
       ffmpegInputOptions.push(...headerOptions);
     }
 
-    if (options.seek) {
-      ffmpegInputOptions.push('-ss', options.seek.toString());
+    if (seek) {
+      ffmpegInputOptions.push('-ss', seek.toString());
     }
 
-    if (options.to) {
-      ffmpegInputOptions.push('-to', options.to.toString());
+    if (to) {
+      ffmpegInputOptions.push('-to', to.toString());
     }
 
     try {
       return await this.createReadStream({
         url: ffmpegInput,
-        cacheKey: song.url,
+        cacheKey,
         ffmpegInputOptions,
         cache: shouldCacheVideo,
+        audioFilter,
       });
     } catch (error: unknown) {
       if (cachedEntry
@@ -926,13 +959,14 @@ export default class {
       return true;
     }
 
-    if (!fallback || fallback.source !== MediaSource.Youtube || fallback.url === song.url) {
+    if (!fallback || fallback.source !== MediaSource.Youtube || fallback.url === song.url || (song.nightcore && fallback.isLive)) {
       return false;
     }
 
     const {queuePosition} = this;
     const replacement: QueuedSong = {
       ...fallback,
+      ...(song.nightcore ? {nightcore: true} : {}),
       playlist: song.playlist,
       addedInChannelId: song.addedInChannelId,
       requestedBy: song.requestedBy,
@@ -1032,7 +1066,13 @@ export default class {
     return ['-headers', `${headerLines}\r\n`];
   }
 
-  private async createReadStream(options: {url: string; cacheKey: string; ffmpegInputOptions?: string[]; cache?: boolean}): Promise<Readable> {
+  private async createReadStream(options: {
+    url: string;
+    cacheKey: string;
+    ffmpegInputOptions?: string[];
+    cache?: boolean;
+    audioFilter?: string;
+  }): Promise<Readable> {
     return new Promise((resolve, reject) => {
       const capacitor = new WriteStream();
       const startupProbeStream = capacitor.createReadStream();
@@ -1177,6 +1217,10 @@ export default class {
           debug('Spawned ffmpeg for playback');
         })
         .on('end', onFfmpegEnd);
+
+      if (options.audioFilter) {
+        stream.audioFilters(options.audioFilter);
+      }
 
       capacitor.on('error', onBufferError);
       startupProbeStream.on('error', onBufferError);

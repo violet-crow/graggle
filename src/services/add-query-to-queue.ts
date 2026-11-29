@@ -13,6 +13,7 @@ import Config from './config.js';
 import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
 import {responseText} from '../utils/responses.js';
+import {NIGHTCORE_SPEED} from '../utils/playback-speed.js';
 
 const isSameQueueEntry = (capturedId: number | null, currentId: number | null) => (
   capturedId !== null && capturedId === currentId
@@ -48,6 +49,7 @@ export default class AddQueryToQueue {
     shuffleAdditions,
     shouldSplitChapters,
     skipCurrentTrack,
+    nightcore = false,
     interaction,
   }: {
     query: string;
@@ -55,6 +57,7 @@ export default class AddQueryToQueue {
     shuffleAdditions: boolean;
     shouldSplitChapters: boolean;
     skipCurrentTrack: boolean;
+    nightcore?: boolean;
     interaction: ChatInputCommandInteraction;
   }): Promise<void> {
     const guildId = interaction.guild!.id;
@@ -70,15 +73,17 @@ export default class AddQueryToQueue {
 
     await interaction.deferReply({ephemeral: queueAddResponseEphemeral});
 
-    let [newSongs, extraMsg] = await this.getSongs.getSongs(query, playlistLimit, shouldSplitChapters);
+    const [songs, extraMsg] = await this.getSongs.getSongs(query, playlistLimit, shouldSplitChapters);
 
-    if (newSongs.length === 0) {
+    if (songs.length === 0) {
       throw new Error('no songs found');
     }
 
-    if (shuffleAdditions) {
-      newSongs = shuffle(newSongs);
+    if (nightcore && songs.some(song => song.source !== MediaSource.Youtube || song.isLive)) {
+      throw new Error('Nightcore is only available for prerecorded YouTube tracks.');
     }
+
+    let newSongs = shuffleAdditions ? shuffle(songs) : songs;
 
     if (this.config.ENABLE_SPONSORBLOCK) {
       newSongs = await Promise.all(newSongs.map(this.skipNonMusicSegments.bind(this)));
@@ -87,6 +92,7 @@ export default class AddQueryToQueue {
     newSongs.forEach((song, index) => {
       player.add({
         ...song,
+        ...(nightcore ? {nightcore: true} : {}),
         addedInChannelId: interaction.channel!.id,
         requestedBy: interaction.member!.user.id,
       }, {
@@ -137,19 +143,8 @@ export default class AddQueryToQueue {
     }
 
     // Build response message
-    if (statusMsg !== '') {
-      if (extraMsg === '') {
-        extraMsg = statusMsg;
-      } else {
-        extraMsg = `${statusMsg}, ${extraMsg}`;
-      }
-    }
-
-    if (extraMsg !== '') {
-      extraMsg = ` (${extraMsg})`;
-    }
-
-    const suffix = `${didSkipCurrentTrack ? ' and current track skipped' : ''}${extraMsg}`;
+    const details = [statusMsg, extraMsg, nightcore ? `Nightcore ×${NIGHTCORE_SPEED}` : ''].filter(Boolean).join(', ');
+    const suffix = `${didSkipCurrentTrack ? ' and current track skipped' : ''}${details ? ` (${details})` : ''}`;
     const singleTrack = addToFrontOfQueue ? 'play.next' : 'play.single';
     const template = newSongs.length === 1 ? singleTrack : 'play.multiple';
     await interaction.editReply(responseText(template, {

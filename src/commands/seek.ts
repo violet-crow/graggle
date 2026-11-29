@@ -6,6 +6,7 @@ import Command from './index.js';
 import {parseTime, prettyTime} from '../utils/time.js';
 import {SlashCommandBuilder} from '@discordjs/builders';
 import durationStringToSeconds from '../utils/duration-string-to-seconds.js';
+import {getPlaybackDuration} from '../utils/playback-speed.js';
 
 @injectable()
 export default class implements Command {
@@ -57,7 +58,7 @@ export default class implements Command {
       throw new Error('invalid seek value');
     }
 
-    if (seekTime > currentSong.length) {
+    if (seekTime > getPlaybackDuration(currentSong)) {
       throw new Error('can\'t seek past the end of the song');
     }
 

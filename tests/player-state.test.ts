@@ -536,6 +536,21 @@ describe('Player same-URL entry identity', () => {
   });
 });
 
+describe('Player nightcore seeking', () => {
+  it('seeks through the accelerated timeline while preserving the source chapter bounds', async () => {
+    const {getStream, player} = makeReadyPlayer();
+    const song = makeSong('Nightcore chapter', {nightcore: true, offset: 30, length: 81});
+    player.add(song);
+
+    await player.seek(20);
+
+    expect(getStream).toHaveBeenLastCalledWith(song, {seek: 57, to: 111});
+    expect(player.getPosition()).toBe(20);
+    await expect(player.seek(61)).rejects.toThrow('outside the range of the song');
+    expect(getStream).toHaveBeenCalledOnce();
+  });
+});
+
 describe('Player queue-finish timer state', () => {
   it('stops the position interval before becoming idle', async () => {
     const {player} = makeReadyPlayer();
@@ -656,7 +671,7 @@ describe('Player voice ducking', () => {
 });
 
 describe('Player age-restricted fallback preservation', () => {
-  it('still replaces an age-restricted entry with its audio fallback', async () => {
+  it('preserves Nightcore when replacing an age-restricted entry with its audio fallback', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fallback = makeSong('Fallback audio', {url: 'fallback-id'});
     const resolver = vi.fn().mockResolvedValue(fallback);
@@ -664,6 +679,7 @@ describe('Player age-restricted fallback preservation', () => {
     const original = makeSong('Age restricted', {
       url: 'restricted-id',
       playlist: {title: 'Requested playlist', source: 'playlist-id'},
+      nightcore: true,
     });
     player.add(original);
     getStream
@@ -675,6 +691,7 @@ describe('Player age-restricted fallback preservation', () => {
     expect(resolver).toHaveBeenCalledWith(original);
     expect(player.getCurrent()).toMatchObject({
       url: 'fallback-id',
+      nightcore: true,
       playlist: original.playlist,
       addedInChannelId: original.addedInChannelId,
       requestedBy: original.requestedBy,

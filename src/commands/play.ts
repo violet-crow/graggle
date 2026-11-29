@@ -49,7 +49,10 @@ export default class implements Command {
         .setDescription('if a track has chapters, split it'))
       .addBooleanOption(option => option
         .setName('skip')
-        .setDescription('skip the currently playing track'));
+        .setDescription('skip the currently playing track'))
+      .addBooleanOption(option => option
+        .setName('nightcore')
+        .setDescription('play recorded YouTube tracks at 1.35× speed with higher pitch'));
   }
 
   public async execute(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -62,6 +65,7 @@ export default class implements Command {
       shuffleAdditions: interaction.options.getBoolean('shuffle') ?? false,
       shouldSplitChapters: interaction.options.getBoolean('split') ?? false,
       skipCurrentTrack: interaction.options.getBoolean('skip') ?? false,
+      nightcore: interaction.options.getBoolean('nightcore') ?? false,
     });
   }
 

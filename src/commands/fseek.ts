@@ -6,6 +6,7 @@ import PlayerManager from '../managers/player.js';
 import Command from './index.js';
 import {prettyTime} from '../utils/time.js';
 import durationStringToSeconds from '../utils/duration-string-to-seconds.js';
+import {getPlaybackDuration} from '../utils/playback-speed.js';
 
 @injectable()
 export default class implements Command {
@@ -50,7 +51,7 @@ export default class implements Command {
       throw new Error('invalid seek value');
     }
 
-    if (seekTime + player.getPosition() > currentSong.length) {
+    if (seekTime + player.getPosition() > getPlaybackDuration(currentSong)) {
       throw new Error('can\'t seek past the end of the song');
     }
 

@@ -120,13 +120,15 @@ const addToQueue = async (
   {
     immediate = false,
     skip = false,
-  }: {immediate?: boolean; skip?: boolean} = {},
+    nightcore = false,
+  }: {immediate?: boolean; skip?: boolean; nightcore?: boolean} = {},
 ) => service.addToQueue({
   query: 'request',
   addToFrontOfQueue: immediate,
   shuffleAdditions: false,
   shouldSplitChapters: true,
   skipCurrentTrack: skip,
+  nightcore,
   interaction: interaction as never,
 });
 
@@ -152,6 +154,31 @@ beforeEach(() => {
   });
   dependencyMocks.getMemberVoiceChannel.mockReturnValue([{id: 'voice-channel-id'}]);
   dependencyMocks.getMostPopularVoiceChannel.mockReturnValue([{id: 'fallback-voice-channel-id'}]);
+});
+
+describe('AddQueryToQueue nightcore', () => {
+  it('marks each added recording and leaves the existing track in its original mode', async () => {
+    const player = makePausedPlayer(makeQueuedSong('Current song'));
+    const {service} = makeService({player, songs: [makeSong('First'), makeSong('Second')]});
+    const interaction = makeInteraction();
+
+    await addToQueue(service, interaction, {nightcore: true});
+
+    expect(player.getCurrent()?.nightcore).toBeUndefined();
+    expect(player.getQueue()).toMatchObject([
+      {title: 'First', nightcore: true},
+      {title: 'Second', nightcore: true},
+    ]);
+    expect(interaction.editReply).toHaveBeenLastCalledWith(expect.stringContaining('Nightcore ×1.35'));
+  });
+
+  it.each([{isLive: true}, {source: MediaSource.HLS}])('rejects a request with an unsupported track (%o)', async unsupported => {
+    const player = makePausedPlayer(makeQueuedSong('Current song'));
+    const {service} = makeService({player, songs: [makeSong('First'), makeSong('Unsupported', unsupported)]});
+
+    await expect(addToQueue(service, makeInteraction(), {nightcore: true})).rejects.toThrow('prerecorded YouTube tracks');
+    expect(player.getQueue()).toEqual([]);
+  });
 });
 
 describe('AddQueryToQueue skip semantics', () => {
