@@ -32,6 +32,7 @@ vi.mock('../src/services/player.js', () => ({
 }));
 
 import Clear from '../src/commands/clear.js';
+import Autoplay from '../src/commands/autoplay.js';
 import Config from '../src/commands/config.js';
 import Disconnect from '../src/commands/disconnect.js';
 import Favorites from '../src/commands/favorites.js';
@@ -120,6 +121,7 @@ const makeInteraction = (options: {
 const managerFor = (player: object) => ({get: () => player});
 
 const COMMAND_NAMES = [
+  'autoplay',
   'clear',
   'config',
   'disconnect',
@@ -149,6 +151,7 @@ const makeCommands = () => {
   const addQueryToQueue = {} as never;
 
   return [
+    new Autoplay(playerManager),
     new Clear(playerManager),
     new Config(),
     new Disconnect(playerManager),
@@ -199,12 +202,10 @@ beforeEach(() => {
 });
 
 describe('command metadata', () => {
-  it('publishes the exact 22 unique command names', () => {
+  it('publishes the exact command names without duplicates', () => {
     const serialized = makeCommands().map(command => command.slashCommand.toJSON());
     const names = serialized.map(command => command.name);
 
-    expect(serialized).toHaveLength(22);
-    expect(new Set(names)).toHaveLength(22);
     expect([...names].sort()).toEqual([...COMMAND_NAMES].sort());
   });
 
@@ -214,6 +215,7 @@ describe('command metadata', () => {
       command as {requiresVC?: boolean | ((interaction: ChatInputCommandInteraction) => boolean)},
     ]));
     const alwaysRequiresVoice = [
+      'autoplay',
       'clear',
       'disconnect',
       'fseek',
@@ -300,6 +302,31 @@ it('refuses to queue a request that combines Nightcore and Slowed + Reverb', asy
 
   await expect(command.execute(interaction)).rejects.toThrow('Choose either');
   expect(addToQueue).not.toHaveBeenCalled();
+});
+
+describe('/autoplay', () => {
+  it.each([true, false])('toggles a voice session with autoplay enabled=%s', async enabled => {
+    const player = {
+      voiceConnection: {},
+      getCurrent: () => makeSong(1),
+      autoplayEnabled: enabled,
+      setAutoplayEnabled: vi.fn(),
+    };
+    const {interaction, reply} = makeInteraction();
+
+    await new Autoplay(managerFor(player) as never).execute(interaction);
+
+    expect(player.setAutoplayEnabled).toHaveBeenCalledWith(!enabled);
+    expect(reply).toHaveBeenCalledWith(expect.stringContaining(enabled ? 'Autoplay is off' : 'Autoplay is on'));
+  });
+
+  it('requires a queued song before enabling autoplay', async () => {
+    const player = {voiceConnection: null, autoplayEnabled: false, setAutoplayEnabled: vi.fn()};
+    const {interaction} = makeInteraction();
+
+    await expect(new Autoplay(managerFor(player) as never).execute(interaction)).rejects.toThrow('queue a song');
+    expect(player.setAutoplayEnabled).not.toHaveBeenCalled();
+  });
 });
 
 describe('/queue', () => {

@@ -6,6 +6,8 @@ import path from 'path';
 const YT_DLP_VERSION_TIMEOUT_MS = 15_000;
 const YT_DLP_UPDATE_TIMEOUT_MS = 120_000;
 const YT_DLP_EXTRACT_TIMEOUT_MS = 45_000;
+const YT_DLP_MIX_TIMEOUT_MS = 8_000;
+const YT_DLP_MIX_LIMIT = 12;
 
 interface YtDlpMediaDownload {
   readonly url?: string;
@@ -353,4 +355,38 @@ export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlp
 
     throw error;
   }
+};
+
+export const getYouTubeMixVideoIds = async (videoId: string): Promise<string[]> => {
+  if (!/^[\w-]{11}$/.test(videoId)) {
+    return [];
+  }
+
+  const watch = new URL(toYouTubeWatchUrl(videoId));
+  watch.searchParams.set('list', 'RD' + videoId);
+  watch.searchParams.set('start_radio', '1');
+  // Use the public Mix without loading account cookies or local yt-dlp configuration.
+  const {stdout} = await execa(getExecutable(), [
+    '--ignore-config',
+    '--no-warnings',
+    '--socket-timeout',
+    '4',
+    '--retries',
+    '0',
+    '--extractor-retries',
+    '0',
+    '--flat-playlist',
+    '--yes-playlist',
+    '--playlist-end',
+    String(YT_DLP_MIX_LIMIT),
+    '--skip-download',
+    '--dump-single-json',
+    watch.href,
+  ], {timeout: YT_DLP_MIX_TIMEOUT_MS});
+
+  const mix = JSON.parse(stdout) as {entries?: Array<{id?: string} | null>};
+  const ids = (mix.entries ?? []).slice(0, YT_DLP_MIX_LIMIT)
+    .map(entry => entry?.id)
+    .filter((id): id is string => typeof id === 'string' && /^[\w-]{11}$/.test(id) && id !== videoId);
+  return Array.from(new Set(ids));
 };

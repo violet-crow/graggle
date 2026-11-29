@@ -25,6 +25,7 @@ export default class {
         this.fileCache,
         guildId,
         async song => this.youtubeAPI.findAudioFallback(song),
+        async (song, recent) => this.youtubeAPI.findAutoplayTrack(song, recent),
       );
 
       this.guildPlayers.set(guildId, player);

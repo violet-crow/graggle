@@ -105,7 +105,7 @@ import Player, {
 } from '../src/services/player.js';
 import ThirdParty from '../src/services/third-party.js';
 import prepareYtDlp from '../src/utils/prepare-yt-dlp.js';
-import {getExecutable, getYouTubeMediaSource, getYtDlpVersion, updateYtDlp} from '../src/utils/yt-dlp.js';
+import {getExecutable, getYouTubeMediaSource, getYouTubeMixVideoIds, getYtDlpVersion, updateYtDlp} from '../src/utils/yt-dlp.js';
 
 const GUILD_ID = 'guild-id';
 const ORIGINAL_ENV = {
@@ -444,6 +444,23 @@ describe('OPS-10 yt-dlp selection and update lifecycle', () => {
 });
 
 describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
+  it('extracts bounded, unique Mix IDs without using configured account cookies', async () => {
+    process.env.YT_DLP_PATH = '/fake/yt-dlp';
+    process.env.YT_DLP_COOKIES_PATH = '/fake/unused-cookie-file';
+    dependencyMocks.execa.mockResolvedValue({stdout: JSON.stringify({
+      entries: [{id: 'abcdefghijk'}, {id: 'bbbbbbbbbbb'}, null, {id: 'invalid'}, {id: 'bbbbbbbbbbb'}, {id: 'ccccccccccc'}],
+    })});
+
+    await expect(getYouTubeMixVideoIds('not-a-video-id')).resolves.toEqual([]);
+    expect(dependencyMocks.execa).not.toHaveBeenCalled();
+    await expect(getYouTubeMixVideoIds('abcdefghijk')).resolves.toEqual(['bbbbbbbbbbb', 'ccccccccccc']);
+    const [, args, options] = dependencyMocks.execa.mock.calls[0];
+    expect(args).toEqual(expect.arrayContaining(['--ignore-config', '--flat-playlist', '--playlist-end', '12', '--skip-download']));
+    expect(args.at(-1)).toBe('https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1');
+    expect(args).not.toContain('--cookies');
+    expect(options).toEqual({timeout: 8_000});
+  });
+
   it('uses the bounded single-video Node-runtime extraction contract and normalizes the selected download', async () => {
     process.env.YT_DLP_PATH = '/fake/yt-dlp';
 

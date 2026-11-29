@@ -24,6 +24,7 @@ import {
   MediaSource,
   STATUS,
   type AgeRestrictedFallbackResolver,
+  type AutoplayResolver,
   type PlayerEvents,
   type QueuedPlaylist,
   type QueuedSong,
@@ -41,6 +42,9 @@ export {DEFAULT_VOLUME, MediaSource, STATUS};
 export type {AgeRestrictedFallbackResolver, PlayerEvents, QueuedPlaylist, QueuedSong, SongMetadata};
 
 const FFMPEG_STARTUP_TIMEOUT_MS = 20_000;
+const AUTOPLAY_PREFETCH_SECONDS = 30;
+const AUTOPLAY_WAIT_MS = 4_500;
+const AUTOPLAY_HISTORY_LIMIT = 50;
 
 type SourceRange = {seek?: number; to?: number};
 
@@ -114,6 +118,12 @@ const getFfmpegStartupError = (error: unknown) => {
 
 type PlayerPlaybackAttemptContext = PlaybackAttemptContext<QueuedSong, VoiceConnection>;
 
+type AutoplayLookup = {
+  seed: QueuedSong;
+  queueEntryVersion: number;
+  result: Promise<SongMetadata | null>;
+};
+
 export default class {
   public voiceConnection: VoiceConnection | null = null;
   public status = STATUS.PAUSED;
@@ -137,6 +147,10 @@ export default class {
   private positionInSeconds = 0;
   private readonly fileCache: FileCacheProvider;
   private readonly ageRestrictedFallbackResolver?: AgeRestrictedFallbackResolver;
+  private readonly autoplayResolver?: AutoplayResolver;
+  private autoplayOn = false;
+  private autoplayLookup?: AutoplayLookup;
+  private cancelAutoplayWait?: () => void;
   private disconnectTimer: NodeJS.Timeout | null = null;
 
   private readonly channelToSpeakingUsers: Map<string, Set<string>> = new Map();
@@ -145,10 +159,16 @@ export default class {
   private voiceActivitySessionGeneration = 0;
   private hasRegisteredVoiceActivityListener = false;
 
-  constructor(fileCache: FileCacheProvider, guildId: string, ageRestrictedFallbackResolver?: AgeRestrictedFallbackResolver) {
+  constructor(
+    fileCache: FileCacheProvider,
+    guildId: string,
+    ageRestrictedFallbackResolver?: AgeRestrictedFallbackResolver,
+    autoplayResolver?: AutoplayResolver,
+  ) {
     this.fileCache = fileCache;
     this.guildId = guildId;
     this.ageRestrictedFallbackResolver = ageRestrictedFallbackResolver;
+    this.autoplayResolver = autoplayResolver;
     this.playbackAttempts = new PlaybackAttemptTracker(() => ({
       currentSong: this.getCurrent(),
       queueEntryVersion: this.getCurrentQueueEntryId(),
@@ -221,6 +241,7 @@ export default class {
   disconnect(): void {
     this.playbackAttempts.invalidate();
     this.voiceActivitySessionGeneration++;
+    this.setAutoplayEnabled(false);
 
     if (this.voiceConnection) {
       if (this.status === STATUS.PLAYING) {
@@ -255,13 +276,27 @@ export default class {
     return this.positionInSeconds;
   }
 
+  get autoplayEnabled(): boolean {
+    return this.autoplayOn;
+  }
+
+  setAutoplayEnabled(enabled: boolean): void {
+    this.autoplayOn = enabled;
+    if (enabled) {
+      this.prefetchAutoplay();
+    } else {
+      this.autoplayLookup = undefined;
+      this.cancelAutoplayWait?.();
+    }
+  }
+
   async play(allowAgeRestrictedFallback = true): Promise<void> {
     const attempt = this.playbackAttempts.begin();
     await this.playWithAttempt(attempt, allowAgeRestrictedFallback);
   }
 
   pause(): void {
-    if (this.status !== STATUS.PLAYING) {
+    if (this.status !== STATUS.PLAYING || this.cancelAutoplayWait) {
       throw new Error('Not currently playing.');
     }
 
@@ -479,6 +514,8 @@ export default class {
     if (this.getCurrent() !== currentSong) {
       this.currentQueueEntryVersion++;
     }
+
+    this.cancelAutoplayWait?.();
   }
 
   shuffle(): void {
@@ -860,6 +897,7 @@ export default class {
 
     this.playPositionInterval = setInterval(() => {
       this.positionInSeconds++;
+      this.prefetchAutoplay();
     }, 1000);
   }
 
@@ -994,15 +1032,100 @@ export default class {
     }
   }
 
+  private getAutoplaySeed(): QueuedSong | null {
+    if (!this.autoplayOn || this.status !== STATUS.PLAYING
+      || this.loopCurrentSong || this.loopCurrentQueue || this.queuePosition + 1 < this.queue.length) {
+      return null;
+    }
+
+    const current = this.getCurrent();
+    return current?.source === MediaSource.Youtube && !current.isLive ? current : null;
+  }
+
+  private prefetchAutoplay(): void {
+    const seed = this.getAutoplaySeed();
+    if (seed && getPlaybackDuration(seed) - this.positionInSeconds <= AUTOPLAY_PREFETCH_SECONDS) {
+      this.requestAutoplay(seed);
+    }
+  }
+
+  private requestAutoplay(seed: QueuedSong): AutoplayLookup | undefined {
+    const resolveTrack = this.autoplayResolver;
+    if (!resolveTrack) {
+      return undefined;
+    }
+
+    const queueEntryVersion = this.currentQueueEntryVersion;
+    if (this.autoplayLookup?.queueEntryVersion === queueEntryVersion && this.autoplayLookup.seed === seed) {
+      return this.autoplayLookup;
+    }
+
+    const recent = this.queue.slice(Math.max(0, this.queuePosition + 1 - AUTOPLAY_HISTORY_LIMIT), this.queuePosition + 1);
+    const result = Promise.resolve()
+      .then(async () => resolveTrack(seed, recent))
+      .catch(() => {
+        debug('Autoplay recommendation lookup failed');
+        return null;
+      });
+    this.autoplayLookup = {seed, queueEntryVersion, result};
+    return this.autoplayLookup;
+  }
+
+  private async appendAutoplaySong(seed: QueuedSong, connection: VoiceConnection): Promise<boolean> {
+    const lookup = this.requestAutoplay(seed);
+    if (!lookup) {
+      return true;
+    }
+
+    const playback = this.playbackAttempts.capture(this.playbackAttempts.latest(), seed, lookup.queueEntryVersion, connection);
+    this.stopTrackingPosition();
+    const track = await new Promise<SongMetadata | null>(resolve => {
+      const finish = (candidate: SongMetadata | null) => {
+        clearTimeout(timer);
+        if (this.cancelAutoplayWait === cancel) {
+          this.cancelAutoplayWait = undefined;
+        }
+
+        resolve(candidate);
+      };
+
+      const cancel = () => {
+        finish(null);
+      };
+
+      const timer = setTimeout(cancel, AUTOPLAY_WAIT_MS);
+      this.cancelAutoplayWait = cancel;
+      void lookup.result.then(finish);
+    });
+
+    if (!this.playbackAttempts.owns(playback) || this.status !== STATUS.PLAYING) {
+      return false;
+    }
+
+    if (track && this.autoplayLookup === lookup && this.getAutoplaySeed() === seed) {
+      this.add({...track, addedInChannelId: seed.addedInChannelId, requestedBy: null});
+    }
+
+    return true;
+  }
+
   private async onAudioPlayerIdle(_oldState: AudioPlayerState, newState: AudioPlayerState): Promise<void> {
-    // Automatically advance queued song at end
-    if (this.loopCurrentSong && newState.status === AudioPlayerStatus.Idle && this.status === STATUS.PLAYING) {
+    if (newState.status !== AudioPlayerStatus.Idle || this.status !== STATUS.PLAYING) {
+      return;
+    }
+
+    const seed = this.getAutoplaySeed();
+    if (seed && this.voiceConnection && !await this.appendAutoplaySong(seed, this.voiceConnection)) {
+      return;
+    }
+
+    if (this.loopCurrentSong) {
       await this.seek(0);
       return;
     }
 
     // Automatically re-add current song to queue
-    if (this.loopCurrentQueue && newState.status === AudioPlayerStatus.Idle && this.status === STATUS.PLAYING) {
+    if (this.loopCurrentQueue) {
       const currentSong = this.getCurrent();
 
       if (currentSong) {
@@ -1012,31 +1135,31 @@ export default class {
       }
     }
 
-    if (newState.status === AudioPlayerStatus.Idle && this.status === STATUS.PLAYING) {
-      if (!this.canGoForward(1)) {
-        await this.finishQueue();
-        return;
-      }
+    if (!this.canGoForward(1)) {
+      await this.finishQueue();
+      return;
+    }
 
-      await this.forward(1);
-      const currentSong = this.getCurrent();
-      if (!currentSong) {
-        return;
-      }
+    await this.forward(1);
+    const currentSong = this.getCurrent();
+    if (!currentSong) {
+      return;
+    }
 
-      // Auto announce the next song if configured to
-      const settings = await getGuildSettings(this.guildId);
-      const {autoAnnounceNextSong} = settings;
-      if (autoAnnounceNextSong && this.currentChannel) {
-        await this.currentChannel.send({
-          embeds: [buildPlayingMessageEmbed(this)],
-        });
-      }
+    // Auto announce the next song if configured to
+    const settings = await getGuildSettings(this.guildId);
+    const {autoAnnounceNextSong} = settings;
+    if (autoAnnounceNextSong && this.currentChannel) {
+      await this.currentChannel.send({
+        embeds: [buildPlayingMessageEmbed(this)],
+      });
     }
   }
 
   private async finishQueue(): Promise<void> {
     this.playbackAttempts.invalidate();
+    this.autoplayLookup = undefined;
+    this.cancelAutoplayWait?.();
     this.stopTrackingPosition();
     this.status = STATUS.IDLE;
     this.stopAudioPlayer(true);

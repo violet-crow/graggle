@@ -1,6 +1,8 @@
 import {readFileSync} from 'node:fs';
 
 const defaults = {
+  'autoplay.enabled': 'Autoplay is on. I’ll play similar songs when the queue runs out.',
+  'autoplay.disabled': 'Autoplay is off.',
   'pause.success': 'the stop-and-go light is now red',
   'play.single': 'u betcha, **{title}** added to the queue',
   'play.next': 'u betcha, **{title}** added to the front of the queue',

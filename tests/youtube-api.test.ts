@@ -1,6 +1,10 @@
 import 'reflect-metadata';
 import {describe, expect, it, vi} from 'vitest';
 
+const getMixIds = vi.hoisted(() => vi.fn());
+
+vi.mock('../src/utils/yt-dlp.js', () => ({getYouTubeMixVideoIds: getMixIds}));
+
 vi.mock('../src/services/player.js', () => ({
   MediaSource: {Youtube: 0},
 }));
@@ -22,21 +26,29 @@ const makeVideo = ({
   description = '',
   duration = 'PT3M',
   title = id,
+  categoryId = '10',
+  liveBroadcastContent = 'none',
+  ageRestricted = false,
 }: {
   id: string;
   description?: string;
   duration?: string;
   title?: string;
+  categoryId?: string;
+  liveBroadcastContent?: string;
+  ageRestricted?: boolean;
 }) => ({
   id,
   contentDetails: {
     videoId: id,
     duration,
+    ...(ageRestricted ? {contentRating: {ytRating: 'ytAgeRestricted'}} : {}),
   },
   snippet: {
     title,
     channelTitle: 'Channel',
-    liveBroadcastContent: 'none',
+    categoryId,
+    liveBroadcastContent,
     description,
     thumbnails: {
       medium: {url: `https://example.com/${id}.jpg`},
@@ -64,9 +76,13 @@ const makeHarness = ({
 
   const cache = {
     wrap: vi.fn(async (
-      _fetchValue: () => Promise<unknown>,
-      {searchParams}: {searchParams: Record<string, string | undefined>},
+      fetchValue: () => Promise<unknown>,
+      {searchParams}: {searchParams?: Record<string, string | undefined>},
     ) => {
+      if (!searchParams) {
+        return fetchValue();
+      }
+
       if (searchParams.playlistId === PLAYLIST_ID) {
         playlistItemsCallCount++;
         const page = remainingPages.shift();
@@ -108,6 +124,30 @@ const chapterSummary = (songs: Awaited<ReturnType<YoutubeAPI['getVideo']>>) => s
   offset: song.offset,
   length: song.length,
 }));
+
+describe('YoutubeAPI autoplay recommendations', () => {
+  it('follows the Mix order after excluding repeats, nonmusic, and unavailable candidates', async () => {
+    const seed = makeVideo({id: 'aaaaaaaaaaa', title: 'Seed song'});
+    const recent = makeVideo({id: 'bbbbbbbbbbb', title: 'Recent song'});
+    const clone = makeVideo({id: 'ccccccccccc', title: 'Seed song (Official Video)'});
+    const talk = makeVideo({id: 'ddddddddddd', categoryId: '22'});
+    const live = makeVideo({id: 'eeeeeeeeeee', liveBroadcastContent: 'live'});
+    const restricted = makeVideo({id: 'fffffffffff', ageRestricted: true});
+    const first = makeVideo({id: 'ggggggggggg', title: 'Recommendation'});
+    const second = makeVideo({id: 'hhhhhhhhhhh', title: 'Another recommendation'});
+    const {api, cache} = makeHarness({videos: [seed, recent, clone, talk, live, restricted, second, first]});
+    getMixIds.mockResolvedValue([seed.id, 'missing0000', recent.id, clone.id, talk.id, live.id, restricted.id, first.id, second.id]);
+    const [seedTrack] = await api.getVideo(seed.id, false);
+    const [recentTrack] = await api.getVideo(recent.id, false);
+
+    await expect(api.findAutoplayTrack(seedTrack, [recentTrack])).resolves.toMatchObject({url: first.id, length: 180});
+    expect(getMixIds).toHaveBeenCalledWith(seed.id);
+    expect(cache.wrap).toHaveBeenCalledWith(expect.any(Function), {
+      key: 'youtube-autoplay-mix:aaaaaaaaaaa',
+      expiresIn: 3_600,
+    });
+  });
+});
 
 describe('YoutubeAPI playlist pagination', () => {
   it('retains all fetched details across pages and stops when the final page has no token', async () => {

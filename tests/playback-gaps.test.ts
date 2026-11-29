@@ -112,8 +112,8 @@ const makeVoiceConnection = () => ({
   subscribe: vi.fn(),
 });
 
-const makeReadyPlayer = () => {
-  const player = new Player({} as never, GUILD_ID);
+const makeReadyPlayer = (recommend?: (song: QueuedSong, recent: readonly QueuedSong[]) => Promise<SongMetadata | null>) => {
+  const player = new Player({} as never, GUILD_ID, undefined, recommend);
   const voiceConnection = makeVoiceConnection();
   const getStream = vi.fn().mockResolvedValue(Readable.from([]));
   player.voiceConnection = voiceConnection as never;
@@ -157,6 +157,8 @@ const getPrivatePlayer = (player: Player) => player as unknown as {
   onAudioPlayerIdle(oldState: object, newState: {status: string}): Promise<void>;
 };
 
+const finishCurrentSong = (player: Player) => getPrivatePlayer(player).onAudioPlayerIdle({status: 'playing'}, {status: 'idle'});
+
 const makeSong = (title: string, overrides: Partial<SongMetadata> = {}): SongMetadata => ({
   title,
   artist: 'Artist',
@@ -170,8 +172,8 @@ const makeSong = (title: string, overrides: Partial<SongMetadata> = {}): SongMet
   ...overrides,
 });
 
-const makeQueuedSong = (title: string): QueuedSong => ({
-  ...makeSong(title),
+const makeQueuedSong = (title: string, overrides: Partial<SongMetadata> = {}): QueuedSong => ({
+  ...makeSong(title, overrides),
   addedInChannelId: 'text-channel-id',
   requestedBy: 'requester-id',
 });
@@ -547,6 +549,104 @@ describe('PLAY-14 yt-dlp unavailable classification preservation', () => {
       expect(error).not.toBeInstanceOf(YtDlpMediaUnavailableError);
       expect((error as Error).message).toBe('yt-dlp failed to extract media: ERROR: upstream TLS handshake failed');
     }
+  });
+});
+
+describe('autoplay continuation', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('prefetches once near the end of a slowed track and adds the next track at idle', async () => {
+    const suggestion = makeSong('Recommendation');
+    const recommend = vi.fn().mockResolvedValue(suggestion);
+    const {player} = makeReadyPlayer(recommend);
+    const seed = {...makeQueuedSong('Seed', {length: 80}), playbackEffect: 'slowed'} as const;
+    player.add(seed);
+    player.setAutoplayEnabled(true);
+    await player.play();
+
+    await vi.advanceTimersByTimeAsync(69_000);
+    expect(recommend).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(recommend).toHaveBeenCalledExactlyOnceWith(seed, [seed]);
+    expect(player.getQueue()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await finishCurrentSong(player);
+
+    expect(recommend).toHaveBeenCalledOnce();
+    expect(player.getCurrent()).toEqual({...suggestion, addedInChannelId: seed.addedInChannelId, requestedBy: null});
+    expect(player.status).toBe(STATUS.PLAYING);
+  });
+
+  it('plays a manual request that arrives while a recommendation is pending', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const recommend = vi.fn().mockReturnValue(pending.promise);
+    const {player} = makeReadyPlayer(recommend);
+    player.add(makeQueuedSong('Seed'));
+    player.setAutoplayEnabled(true);
+    await player.play();
+    const finished = finishCurrentSong(player);
+    const manual = makeQueuedSong('Manual');
+    player.add(manual);
+    await finished;
+    pending.resolve(makeSong('Recommendation'));
+
+    expect(player.getCurrent()).toBe(manual);
+    expect(player.getQueue()).toEqual([]);
+  });
+
+  it.each(['loopCurrentSong', 'loopCurrentQueue'] as const)('defers to %s', async loop => {
+    const recommend = vi.fn();
+    const {player} = makeReadyPlayer(recommend);
+    const seed = makeQueuedSong('Seed', {length: 30});
+    player.add(seed);
+    player.setAutoplayEnabled(true);
+    player[loop] = true;
+    await player.play();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await finishCurrentSong(player);
+
+    expect(recommend).not.toHaveBeenCalled();
+    expect(player.getCurrent()).toBe(seed);
+  });
+
+  it('discards a result after stop and disables autoplay for the next session', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const {player} = makeReadyPlayer(vi.fn().mockReturnValue(pending.promise));
+    player.add(makeQueuedSong('Seed'));
+    player.setAutoplayEnabled(true);
+    await player.play();
+    const finished = finishCurrentSong(player);
+
+    player.stop();
+    pending.resolve(makeSong('Late recommendation'));
+    await finished;
+
+    expect(player.getCurrent()).toBeNull();
+    expect(player.getQueue()).toEqual([]);
+    expect(player.autoplayEnabled).toBe(false);
+  });
+
+  it('finishes the queue when recommendations time out', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const {player} = makeReadyPlayer(vi.fn().mockReturnValue(pending.promise));
+    player.add(makeQueuedSong('Seed'));
+    player.setAutoplayEnabled(true);
+    await player.play();
+    const finished = finishCurrentSong(player);
+
+    await vi.advanceTimersByTimeAsync(4_500);
+    await finished;
+    pending.resolve(makeSong('Late recommendation'));
+
+    expect(player.status).toBe(STATUS.IDLE);
+    expect(player.getCurrent()).toBeNull();
   });
 });
 

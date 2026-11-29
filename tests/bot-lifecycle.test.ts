@@ -91,6 +91,7 @@ import PlayerManager from '../src/managers/player.js';
 import {TYPES} from '../src/types.js';
 
 const COMMAND_NAMES = [
+  'autoplay',
   'clear',
   'config',
   'disconnect',

@@ -36,6 +36,10 @@ const getQueueInfo = (player: Player) => {
   return queueSize === 1 ? '1 song' : `${queueSize} songs`;
 };
 
+const getRequesterLine = (song: QueuedSong) => song.requestedBy === null
+  ? 'Queued by: Autoplay'
+  : `Requested by: <@${song.requestedBy}>`;
+
 const getPlayerUI = (player: Player) => {
   const song = player.getCurrent();
 
@@ -49,8 +53,9 @@ const getPlayerUI = (player: Player) => {
   const progressBar = getProgressBar(10, position / duration);
   const elapsedTime = song.isLive ? 'live' : `${prettyTime(position)}/${prettyTime(Math.round(duration))}`;
   const loop = player.loopCurrentSong ? '🔂' : player.loopCurrentQueue ? '🔁' : '';
+  const mode = loop || (player.autoplayEnabled ? 'Autoplay on' : '');
   const vol: string = typeof player.getVolume() === 'number' ? `${player.getVolume()!}%` : '';
-  return `${button} ${progressBar} \`[${elapsedTime}]\`🔉 ${vol} ${loop}`;
+  return `${button} ${progressBar} \`[${elapsedTime}]\`🔉 ${vol} ${mode}`;
 };
 
 export const buildPlayingMessageEmbed = (player: Player): EmbedBuilder => {
@@ -60,14 +65,14 @@ export const buildPlayingMessageEmbed = (player: Player): EmbedBuilder => {
     throw new Error('No playing song found');
   }
 
-  const {artist, thumbnailUrl, requestedBy} = currentlyPlaying;
+  const {artist, thumbnailUrl} = currentlyPlaying;
   const message = new EmbedBuilder();
   message
     .setColor(player.status === STATUS.PLAYING ? 'DarkGreen' : 'DarkRed')
     .setTitle(player.status === STATUS.PLAYING ? 'Now Playing' : 'Paused')
     .setDescription(`
       **${getSongTitle(currentlyPlaying)}**
-      Requested by: <@${requestedBy}>\n
+      ${getRequesterLine(currentlyPlaying)}\n
       ${getPlayerUI(player)}
     `)
     .setFooter({text: `Source: ${artist}`});
@@ -110,14 +115,14 @@ export const buildQueueEmbed = (player: Player, page: number, pageSize: number):
     })
     .join('\n');
 
-  const {artist, thumbnailUrl, playlist, requestedBy} = currentlyPlaying;
+  const {artist, thumbnailUrl, playlist} = currentlyPlaying;
   const playlistTitle = playlist ? `(${playlist.title})` : '';
   const totalLength = player.getQueue().reduce((accumulator, current) => accumulator + getPlaybackDuration(current), 0);
 
   const message = new EmbedBuilder();
 
   let description = `**${getSongTitle(currentlyPlaying)}**\n`;
-  description += `Requested by: <@${requestedBy}>\n\n`;
+  description += `${getRequesterLine(currentlyPlaying)}\n\n`;
   description += `${getPlayerUI(player)}\n\n`;
 
   if (player.getQueue().length > 0) {

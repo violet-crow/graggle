@@ -128,6 +128,14 @@ Each omitted or invalid entry uses Muse's original wording.
 Choose one effect per request. Effects apply to every track in a prerecorded YouTube playlist.
 Seek times and displayed durations use the selected playback speed.
 
+### Autoplay
+
+Use `/autoplay` during a voice session to toggle automatic recommendations. When
+the queue is empty and the current YouTube track has about 30 seconds left,
+Graggle looks for a match in the track's public YouTube Mix. It adds one song
+at the end and skips recently played titles. Manually queued songs and loop
+modes take priority. Disconnecting turns autoplay off.
+
 ### Cache
 
 By default, Muse limits the total cache size to around 2 GB. If you want to change this, set the environment variable `CACHE_LIMIT`. For example, `CACHE_LIMIT=512MB` or `CACHE_LIMIT=10GB`.

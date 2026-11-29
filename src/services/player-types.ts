@@ -26,11 +26,12 @@ export type PlaybackEffect = 'nightcore' | 'slowed';
 
 export interface QueuedSong extends SongMetadata {
   addedInChannelId: Snowflake;
-  requestedBy: string;
+  requestedBy: string | null;
   playbackEffect?: PlaybackEffect;
 }
 
 export type AgeRestrictedFallbackResolver = (song: QueuedSong) => Promise<SongMetadata | null>;
+export type AutoplayResolver = (song: QueuedSong, recent: readonly QueuedSong[]) => Promise<SongMetadata | null>;
 
 export enum STATUS {
   PLAYING,

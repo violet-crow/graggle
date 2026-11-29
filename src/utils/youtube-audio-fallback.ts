@@ -31,7 +31,7 @@ const UNWANTED_VERSION_MARKERS = [
 
 const GENERIC_CHANNEL_MARKER = /\b(?:channel|entertainment|media|official|records?|recordings?|tv)\b/i;
 
-const cleanVideoTitle = (title: string) => title
+export const cleanVideoTitle = (title: string) => title
   .replace(/\s*[[(][^\])]*(?:official\s+)?(?:music\s+)?(?:video|audio|lyrics?|visuali[sz]er)[^\])]*[\])]/gi, ' ')
   .replace(/\b(?:official\s+)?music\s+video\b/gi, ' ')
   .replace(/\b(?:official\s+)?(?:audio|lyrics?(?:\s+video)?|visuali[sz]er)\b/gi, ' ')

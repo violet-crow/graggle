@@ -8,7 +8,8 @@ import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS, ONE_MINUTE_IN_SECONDS} from '../utils/constants.js';
 import {parseTime} from '../utils/time.js';
 import getYouTubeID from 'get-youtube-id';
-import {buildAudioFallbackQuery, rankAudioFallbackCandidates} from '../utils/youtube-audio-fallback.js';
+import {buildAudioFallbackQuery, cleanVideoTitle, rankAudioFallbackCandidates} from '../utils/youtube-audio-fallback.js';
+import {getYouTubeMixVideoIds} from '../utils/yt-dlp.js';
 
 interface VideoDetailsResponse {
   id: string;
@@ -22,6 +23,7 @@ interface VideoDetailsResponse {
   snippet: {
     title: string;
     channelTitle: string;
+    categoryId?: string;
     liveBroadcastContent: string;
     description: string;
     thumbnails: {
@@ -63,6 +65,12 @@ interface SearchItem {
     videoId: string;
   };
 }
+
+const getAutoplayTitleKey = (title: string) => cleanVideoTitle(title)
+  .normalize('NFKC')
+  .toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .trim();
 
 @injectable()
 export default class {
@@ -126,6 +134,41 @@ export default class {
       .flatMap(video => this.getMetadataFromVideo({video, shouldSplitChapters: false}));
 
     return rankAudioFallbackCandidates(song, candidates).at(0) ?? null;
+  }
+
+  async findAutoplayTrack(song: SongMetadata, recent: readonly SongMetadata[]): Promise<SongMetadata | null> {
+    if (song.source !== MediaSource.Youtube || song.isLive) {
+      return null;
+    }
+
+    const mix = await this.cache.wrap(async () => getYouTubeMixVideoIds(song.url), {
+      key: 'youtube-autoplay-mix:' + song.url,
+      expiresIn: ONE_HOUR_IN_SECONDS,
+    });
+    const recentIds = new Set([song.url, ...recent.map(track => track.url)]);
+    const recentTitles = new Set([song, ...recent].map(track => getAutoplayTitleKey(track.title)));
+    const ids = mix.filter(id => !recentIds.has(id));
+    if (ids.length === 0) {
+      return null;
+    }
+
+    const videos = new Map((await this.getVideosByID(ids, true)).map(video => [video.id, video]));
+    for (const id of ids) {
+      const video = videos.get(id);
+      if (video?.snippet.categoryId !== '10'
+        || video.snippet.liveBroadcastContent !== 'none'
+        || video.contentDetails.contentRating?.ytRating === 'ytAgeRestricted'
+        || recentTitles.has(getAutoplayTitleKey(video.snippet.title))) {
+        continue;
+      }
+
+      const [track] = this.getMetadataFromVideo({video, shouldSplitChapters: false});
+      if (track.length > 0) {
+        return track;
+      }
+    }
+
+    return null;
   }
 
   async getVideo(url: string, shouldSplitChapters: boolean): Promise<SongMetadata[]> {
@@ -350,7 +393,7 @@ export default class {
       .filter(Boolean);
   }
 
-  private async getVideosByID(videoIDs: string[]): Promise<VideoDetailsResponse[]> {
+  private async getVideosByID(videoIDs: string[], forAutoplay = false): Promise<VideoDetailsResponse[]> {
     const p = {
       searchParams: {
         part: 'id, snippet, contentDetails',
@@ -359,7 +402,11 @@ export default class {
     };
 
     const {items: videos} = await this.cache.wrap(
-      async () => this.got('videos', p).json() as Promise<{items: VideoDetailsResponse[]}>,
+      async () => this.got('videos', forAutoplay ? {
+        ...p,
+        retry: {limit: 0},
+        timeout: {request: 5_000},
+      } : p).json() as Promise<{items: VideoDetailsResponse[]}>,
       p,
       {
         expiresIn: ONE_HOUR_IN_SECONDS,
