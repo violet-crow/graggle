@@ -12,6 +12,7 @@ import {SponsorBlock} from 'sponsorblock-api';
 import Config from './config.js';
 import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
+import {responseText} from '../utils/responses.js';
 
 const isSameQueueEntry = (capturedId: number | null, currentId: number | null) => (
   capturedId !== null && capturedId === currentId
@@ -148,11 +149,13 @@ export default class AddQueryToQueue {
       extraMsg = ` (${extraMsg})`;
     }
 
-    if (newSongs.length === 1) {
-      await interaction.editReply(`u betcha, **${firstSong.title}** added to the${addToFrontOfQueue ? ' front of the' : ''} queue${didSkipCurrentTrack ? ' and current track skipped' : ''}${extraMsg}`);
-    } else {
-      await interaction.editReply(`u betcha, **${firstSong.title}** and ${newSongs.length - 1} other songs were added to the queue${didSkipCurrentTrack ? ' and current track skipped' : ''}${extraMsg}`);
-    }
+    const suffix = `${didSkipCurrentTrack ? ' and current track skipped' : ''}${extraMsg}`;
+    const singleTrack = addToFrontOfQueue ? 'play.next' : 'play.single';
+    const template = newSongs.length === 1 ? singleTrack : 'play.multiple';
+    await interaction.editReply(responseText(template, {
+      title: firstSong.title,
+      count: newSongs.length - 1,
+    }, suffix));
   }
 
   private async skipNonMusicSegments(song: SongMetadata) {

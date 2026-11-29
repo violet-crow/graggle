@@ -1,0 +1,6 @@
+{
+  "pause.success": "Playback paused.",
+  "play.single": "u betcha, **{title}** added to the queue",
+  "play.next": "u betcha, **{title}** added to the front of the queue",
+  "play.multiple": "u betcha, **{title}** and {count} other songs were added to the queue"
+}

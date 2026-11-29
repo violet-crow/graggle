@@ -108,6 +108,18 @@ npm test
 
 ## ⚙️ Additional configuration (advanced)
 
+### Graggle command replies
+
+Copy `responses.example.json` to `responses.json`. Mount the file read-only into the
+container and set `GRAGGLE_RESPONSES_FILE` to its container path.
+Edit the values and restart the service to apply changes.
+
+`pause.success` changes the successful `/pause` reply. The three `play.*` keys
+control confirmations for a single track, a single track moved to the front of
+the queue, and multiple tracks. `/favorites use` uses the same confirmations.
+Keep `{title}` in the play templates and `{count}` in the multiple-track template.
+Each omitted or invalid entry uses Muse's original wording.
+
 ### Cache
 
 By default, Muse limits the total cache size to around 2 GB. If you want to change this, set the environment variable `CACHE_LIMIT`. For example, `CACHE_LIMIT=512MB` or `CACHE_LIMIT=10GB`.
