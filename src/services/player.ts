@@ -44,6 +44,7 @@ export type {AgeRestrictedFallbackResolver, PlayerEvents, QueuedPlaylist, Queued
 const FFMPEG_STARTUP_TIMEOUT_MS = 20_000;
 const AUTOPLAY_PREFETCH_SECONDS = 30;
 const AUTOPLAY_WAIT_MS = 4_500;
+const AUTOPLAY_SKIP_WAIT_MS = 14_000;
 const AUTOPLAY_HISTORY_LIMIT = 50;
 
 type SourceRange = {seek?: number; to?: number};
@@ -121,7 +122,14 @@ type PlayerPlaybackAttemptContext = PlaybackAttemptContext<QueuedSong, VoiceConn
 type AutoplayLookup = {
   seed: QueuedSong;
   queueEntryVersion: number;
+  queueLength: number;
   result: Promise<SongMetadata | null>;
+};
+
+type AutoplaySkip = {
+  playback: PlayerPlaybackAttemptContext;
+  state: {audioEnded: boolean};
+  result: Promise<void>;
 };
 
 export default class {
@@ -151,6 +159,7 @@ export default class {
   private autoplayOn = false;
   private autoplayLookup?: AutoplayLookup;
   private cancelAutoplayWait?: () => void;
+  private autoplaySkip?: AutoplaySkip;
   private disconnectTimer: NodeJS.Timeout | null = null;
 
   private readonly channelToSpeakingUsers: Map<string, Set<string>> = new Map();
@@ -265,6 +274,7 @@ export default class {
 
   async seek(positionSeconds: number): Promise<void> {
     const attempt = this.playbackAttempts.begin();
+    this.cancelAutoplayWait?.();
     await this.seekWithAttempt(positionSeconds, attempt);
   }
 
@@ -296,11 +306,13 @@ export default class {
   }
 
   pause(): void {
-    if (this.status !== STATUS.PLAYING || this.cancelAutoplayWait) {
+    const skip = this.getActiveAutoplaySkip();
+    if (this.status !== STATUS.PLAYING || skip?.state.audioEnded || (this.cancelAutoplayWait && !skip)) {
       throw new Error('Not currently playing.');
     }
 
     this.playbackAttempts.invalidate();
+    this.cancelAutoplayWait?.();
     this.status = STATUS.PAUSED;
 
     if (this.audioPlayer) {
@@ -308,6 +320,34 @@ export default class {
     }
 
     this.stopTrackingPosition();
+  }
+
+  async skip(count: number): Promise<void> {
+    const activeSkip = this.getActiveAutoplaySkip();
+    if (activeSkip) {
+      return activeSkip.result;
+    }
+
+    const seed = this.getAutoplaySeed(count, false);
+    const connection = this.voiceConnection;
+    if (!seed || !connection) {
+      return this.forward(count);
+    }
+
+    const state = {audioEnded: Boolean(this.cancelAutoplayWait)};
+    const playback = this.playbackAttempts.capture(this.playbackAttempts.begin(), seed, this.currentQueueEntryVersion, connection);
+    this.cancelAutoplayWait?.();
+    const result = this.advanceAutoplaySkip(playback, state, count);
+    const skip = {playback, state, result};
+    this.autoplaySkip = skip;
+
+    try {
+      await result;
+    } finally {
+      if (this.autoplaySkip === skip) {
+        this.autoplaySkip = undefined;
+      }
+    }
   }
 
   async forward(skip: number): Promise<void> {
@@ -1032,9 +1072,10 @@ export default class {
     }
   }
 
-  private getAutoplaySeed(): QueuedSong | null {
+  private getAutoplaySeed(count = 1, respectLoops = true): QueuedSong | null {
     if (!this.autoplayOn || this.status !== STATUS.PLAYING
-      || this.loopCurrentSong || this.loopCurrentQueue || this.queuePosition + 1 < this.queue.length) {
+      || (respectLoops && (this.loopCurrentSong || this.loopCurrentQueue))
+      || this.queuePosition + count !== this.queue.length) {
       return null;
     }
 
@@ -1056,29 +1097,53 @@ export default class {
     }
 
     const queueEntryVersion = this.currentQueueEntryVersion;
-    if (this.autoplayLookup?.queueEntryVersion === queueEntryVersion && this.autoplayLookup.seed === seed) {
+    const queueLength = this.queue.length;
+    if (this.autoplayLookup?.queueEntryVersion === queueEntryVersion
+      && this.autoplayLookup.seed === seed && this.autoplayLookup.queueLength === queueLength) {
       return this.autoplayLookup;
     }
 
-    const recent = this.queue.slice(Math.max(0, this.queuePosition + 1 - AUTOPLAY_HISTORY_LIMIT), this.queuePosition + 1);
+    const recent = this.queue.slice(-AUTOPLAY_HISTORY_LIMIT);
     const result = Promise.resolve()
       .then(async () => resolveTrack(seed, recent))
       .catch(() => {
         debug('Autoplay recommendation lookup failed');
         return null;
       });
-    this.autoplayLookup = {seed, queueEntryVersion, result};
+    this.autoplayLookup = {seed, queueEntryVersion, queueLength, result};
     return this.autoplayLookup;
   }
 
-  private async appendAutoplaySong(seed: QueuedSong, connection: VoiceConnection): Promise<boolean> {
+  private getActiveAutoplaySkip(): AutoplaySkip | undefined {
+    const skip = this.autoplaySkip;
+    return skip && this.playbackAttempts.owns(skip.playback) ? skip : undefined;
+  }
+
+  private async advanceAutoplaySkip(playback: PlayerPlaybackAttemptContext, state: AutoplaySkip['state'], count: number): Promise<void> {
+    if (!await this.appendAutoplaySong(playback.song, playback.connection, count)) {
+      return;
+    }
+
+    if (!state.audioEnded && this.getAutoplaySeed(count, false) === playback.song) {
+      this.autoplayLookup = undefined;
+      throw new Error('no autoplay recommendation found');
+    }
+
+    await this.forward(count);
+  }
+
+  private async appendAutoplaySong(seed: QueuedSong, connection: VoiceConnection, skipCount?: number): Promise<boolean> {
     const lookup = this.requestAutoplay(seed);
     if (!lookup) {
       return true;
     }
 
     const playback = this.playbackAttempts.capture(this.playbackAttempts.latest(), seed, lookup.queueEntryVersion, connection);
-    this.stopTrackingPosition();
+    const naturalEnd = skipCount === undefined;
+    if (naturalEnd) {
+      this.stopTrackingPosition();
+    }
+
     const track = await new Promise<SongMetadata | null>(resolve => {
       const finish = (candidate: SongMetadata | null) => {
         clearTimeout(timer);
@@ -1093,7 +1158,7 @@ export default class {
         finish(null);
       };
 
-      const timer = setTimeout(cancel, AUTOPLAY_WAIT_MS);
+      const timer = setTimeout(cancel, naturalEnd ? AUTOPLAY_WAIT_MS : AUTOPLAY_SKIP_WAIT_MS);
       this.cancelAutoplayWait = cancel;
       void lookup.result.then(finish);
     });
@@ -1102,7 +1167,7 @@ export default class {
       return false;
     }
 
-    if (track && this.autoplayLookup === lookup && this.getAutoplaySeed() === seed) {
+    if (track && this.autoplayLookup === lookup && this.getAutoplaySeed(skipCount, naturalEnd) === seed) {
       this.add({...track, addedInChannelId: seed.addedInChannelId, requestedBy: null});
     }
 
@@ -1111,6 +1176,13 @@ export default class {
 
   private async onAudioPlayerIdle(_oldState: AudioPlayerState, newState: AudioPlayerState): Promise<void> {
     if (newState.status !== AudioPlayerStatus.Idle || this.status !== STATUS.PLAYING) {
+      return;
+    }
+
+    const skip = this.getActiveAutoplaySkip();
+    if (skip) {
+      skip.state.audioEnded = true;
+      this.stopTrackingPosition();
       return;
     }
 

@@ -35,7 +35,7 @@ export default class implements Command {
     await interaction.deferReply({ephemeral: true});
 
     try {
-      await player.forward(numToSkip);
+      await player.skip(numToSkip);
       await interaction.followUp({
         content: 'keep \'er movin\'',
         embeds: player.getCurrent() ? [buildPlayingMessageEmbed(player)] : [],

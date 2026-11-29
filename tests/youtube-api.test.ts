@@ -26,6 +26,7 @@ const makeVideo = ({
   description = '',
   duration = 'PT3M',
   title = id,
+  artist = 'Channel',
   categoryId = '10',
   liveBroadcastContent = 'none',
   ageRestricted = false,
@@ -34,6 +35,7 @@ const makeVideo = ({
   description?: string;
   duration?: string;
   title?: string;
+  artist?: string;
   categoryId?: string;
   liveBroadcastContent?: string;
   ageRestricted?: boolean;
@@ -46,7 +48,7 @@ const makeVideo = ({
   },
   snippet: {
     title,
-    channelTitle: 'Channel',
+    channelTitle: artist,
     categoryId,
     liveBroadcastContent,
     description,
@@ -126,6 +128,31 @@ const chapterSummary = (songs: Awaited<ReturnType<YoutubeAPI['getVideo']>>) => s
 }));
 
 describe('YoutubeAPI autoplay recommendations', () => {
+  it.each([
+    ['The Artist – Night Song (Official Music Video)', 'TheArtistVEVO', 'Night Song (2011 Remaster)', 'The Artist - Topic'],
+    ['The Artist - Night Song', 'The Artist', 'Night Song ft. Guest [Lyrics]', 'Independent Uploader'],
+    ['Björk — Jóga (Official Video)', 'Record Label', 'Joga (HD)', 'Independent Uploader'],
+  ])('skips alternate uploads of %s', async (title, artist, alternateTitle, alternateArtist) => {
+    const seed = makeVideo({id: 'aaaaaaaaaaa', title, artist});
+    const alternate = makeVideo({id: 'bbbbbbbbbbb', title: alternateTitle, artist: alternateArtist, duration: 'PT3M4S'});
+    const distinct = makeVideo({id: 'ccccccccccc', title: 'The Artist - Another Night Song', artist});
+    const {api} = makeHarness({videos: [seed, alternate, distinct]});
+    getMixIds.mockResolvedValue([alternate.id, distinct.id]);
+    const [track] = await api.getVideo(seed.id, false);
+
+    await expect(api.findAutoplayTrack(track, [])).resolves.toMatchObject({url: distinct.id});
+  });
+
+  it('allows different artists with the same qualified title', async () => {
+    const seed = makeVideo({id: 'aaaaaaaaaaa', title: 'Artist A - Stay', artist: 'Artist A'});
+    const next = makeVideo({id: 'bbbbbbbbbbb', title: 'Artist B - Stay', artist: 'Artist B'});
+    const {api} = makeHarness({videos: [seed, next]});
+    getMixIds.mockResolvedValue([next.id]);
+    const [track] = await api.getVideo(seed.id, false);
+
+    await expect(api.findAutoplayTrack(track, [])).resolves.toMatchObject({url: next.id});
+  });
+
   it('follows the Mix order after excluding repeats, nonmusic, and unavailable candidates', async () => {
     const seed = makeVideo({id: 'aaaaaaaaaaa', title: 'Seed song'});
     const recent = makeVideo({id: 'bbbbbbbbbbb', title: 'Recent song'});

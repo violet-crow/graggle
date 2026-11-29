@@ -133,8 +133,11 @@ Seek times and displayed durations use the selected playback speed.
 Use `/autoplay` during a voice session to toggle automatic recommendations. When
 the queue is empty and the current YouTube track has about 30 seconds left,
 Graggle looks for a match in the track's public YouTube Mix. It adds one song
-at the end and skips recently played titles. Manually queued songs and loop
-modes take priority. Disconnecting turns autoplay off.
+at the end, filtering alternate uploads and recently played titles. Manually
+queued songs and loop modes take priority on natural playback. With autoplay
+on, `/skip` looks for a recommendation before advancing if it would exhaust the
+queue. If the lookup finds no eligible track, the current song keeps playing.
+Disconnecting turns autoplay off.
 
 ### Cache
 

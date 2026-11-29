@@ -382,7 +382,7 @@ describe('/remove', () => {
 describe('queue navigation error boundaries', () => {
   it('publishes a successful /skip response after privately deferring failures', async () => {
     const player = {
-      forward: vi.fn().mockResolvedValue(undefined),
+      skip: vi.fn().mockResolvedValue(undefined),
       getCurrent: vi.fn(() => null),
     };
     const {interaction, deferReply, deleteReply, followUp} = makeInteraction();
@@ -390,6 +390,7 @@ describe('queue navigation error boundaries', () => {
     await new Skip(managerFor(player) as never).execute(interaction);
 
     expect(deferReply).toHaveBeenCalledWith({ephemeral: true});
+    expect(player.skip).toHaveBeenCalledWith(1);
     expect(followUp).toHaveBeenCalledWith({content: 'keep \'er movin\'', embeds: []});
     expect(deleteReply).toHaveBeenCalledOnce();
   });
@@ -397,7 +398,7 @@ describe('queue navigation error boundaries', () => {
   it('defers /skip and preserves playback startup errors', async () => {
     const failure = new Error('FFmpeg startup failed');
     const player = {
-      forward: vi.fn().mockRejectedValue(failure),
+      skip: vi.fn().mockRejectedValue(failure),
       getCurrent: vi.fn(() => ({title: 'Destination'})),
     };
     const {interaction, deferReply, editReply} = makeInteraction();

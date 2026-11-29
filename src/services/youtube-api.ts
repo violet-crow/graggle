@@ -8,8 +8,9 @@ import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS, ONE_MINUTE_IN_SECONDS} from '../utils/constants.js';
 import {parseTime} from '../utils/time.js';
 import getYouTubeID from 'get-youtube-id';
-import {buildAudioFallbackQuery, cleanVideoTitle, rankAudioFallbackCandidates} from '../utils/youtube-audio-fallback.js';
+import {buildAudioFallbackQuery, rankAudioFallbackCandidates} from '../utils/youtube-audio-fallback.js';
 import {getYouTubeMixVideoIds} from '../utils/yt-dlp.js';
+import {getAutoplayTrackIdentity, isSameAutoplayTrack} from '../utils/autoplay-title.js';
 
 interface VideoDetailsResponse {
   id: string;
@@ -65,12 +66,6 @@ interface SearchItem {
     videoId: string;
   };
 }
-
-const getAutoplayTitleKey = (title: string) => cleanVideoTitle(title)
-  .normalize('NFKC')
-  .toLowerCase()
-  .replace(/[^\p{L}\p{N}]+/gu, ' ')
-  .trim();
 
 @injectable()
 export default class {
@@ -146,7 +141,7 @@ export default class {
       expiresIn: ONE_HOUR_IN_SECONDS,
     });
     const recentIds = new Set([song.url, ...recent.map(track => track.url)]);
-    const recentTitles = new Set([song, ...recent].map(track => getAutoplayTitleKey(track.title)));
+    const recentTracks = [song, ...recent].map(track => getAutoplayTrackIdentity(track));
     const ids = mix.filter(id => !recentIds.has(id));
     if (ids.length === 0) {
       return null;
@@ -157,13 +152,13 @@ export default class {
       const video = videos.get(id);
       if (video?.snippet.categoryId !== '10'
         || video.snippet.liveBroadcastContent !== 'none'
-        || video.contentDetails.contentRating?.ytRating === 'ytAgeRestricted'
-        || recentTitles.has(getAutoplayTitleKey(video.snippet.title))) {
+        || video.contentDetails.contentRating?.ytRating === 'ytAgeRestricted') {
         continue;
       }
 
       const [track] = this.getMetadataFromVideo({video, shouldSplitChapters: false});
-      if (track.length > 0) {
+      const identity = getAutoplayTrackIdentity(track);
+      if (track.length > 0 && !recentTracks.some(previous => isSameAutoplayTrack(previous, identity))) {
         return track;
       }
     }

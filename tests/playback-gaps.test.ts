@@ -562,6 +562,124 @@ describe('autoplay continuation', () => {
     vi.useRealTimers();
   });
 
+  it('starts a lookup on an early skip and keeps playback running until the next track is queued', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const recommend = vi.fn().mockReturnValue(pending.promise);
+    const {player, getStream} = makeReadyPlayer(recommend);
+    const seed = makeQueuedSong('Seed');
+    player.add(seed);
+    player.setAutoplayEnabled(true);
+    await player.play();
+
+    const skipped = player.skip(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(recommend).toHaveBeenCalledExactlyOnceWith(seed, [seed]);
+    expect(player.getCurrent()).toBe(seed);
+    expect(player.getPosition()).toBe(2);
+    expect(getStream).toHaveBeenCalledOnce();
+
+    pending.resolve(makeSong('Recommendation'));
+    await skipped;
+    expect(player.getCurrent()).toMatchObject({title: 'Recommendation', requestedBy: null});
+    expect(getStream).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses a prefetched candidate and advances once if the track ends during an explicit skip', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const recommend = vi.fn().mockReturnValue(pending.promise);
+    const {player, getStream} = makeReadyPlayer(recommend);
+    player.add(makeQueuedSong('Seed', {length: 35}));
+    player.setAutoplayEnabled(true);
+    await player.play();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const skipped = player.skip(1);
+    const simultaneousSkip = player.skip(1);
+    await finishCurrentSong(player);
+    pending.resolve(makeSong('Recommendation'));
+    await Promise.all([skipped, simultaneousSkip]);
+
+    expect(player.getCurrent()).toMatchObject({title: 'Recommendation'});
+    expect(recommend).toHaveBeenCalledOnce();
+    expect(getStream).toHaveBeenCalledTimes(2);
+  });
+
+  it('plays an already queued track without looking up a recommendation', async () => {
+    const recommend = vi.fn();
+    const {player} = makeReadyPlayer(recommend);
+    const manual = makeQueuedSong('Manual');
+    player.add(makeQueuedSong('Seed'));
+    player.add(manual);
+    player.setAutoplayEnabled(true);
+    await player.play();
+    await player.skip(1);
+
+    expect(player.getCurrent()).toBe(manual);
+    expect(recommend).not.toHaveBeenCalled();
+  });
+
+  it('prefers a track manually queued while an explicit skip is waiting', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const {player} = makeReadyPlayer(vi.fn().mockReturnValue(pending.promise));
+    const manual = makeQueuedSong('Manual');
+    player.add(makeQueuedSong('Seed'));
+    player.setAutoplayEnabled(true);
+    await player.play();
+
+    const skipped = player.skip(1);
+    player.add(manual);
+    await skipped;
+    pending.resolve(makeSong('Late recommendation'));
+    expect(player.getCurrent()).toBe(manual);
+    expect(player.getQueue()).toEqual([]);
+  });
+
+  it('includes skipped tracks in the exclusions when a numbered skip would reach the end', async () => {
+    const recommend = vi.fn().mockResolvedValue(makeSong('Recommendation'));
+    const {player} = makeReadyPlayer(recommend);
+    const tracks = ['Seed', 'Second', 'Third'].map(title => makeQueuedSong(title));
+    tracks.forEach(track => player.add(track));
+    player.setAutoplayEnabled(true);
+    await player.play();
+    await player.skip(3);
+
+    expect(recommend).toHaveBeenCalledExactlyOnceWith(tracks[0], tracks);
+    expect(player.getCurrent()).toMatchObject({title: 'Recommendation'});
+  });
+
+  it('keeps the current song playing when a skip finds no recommendation and allows a retry', async () => {
+    const recommend = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(makeSong('Recommendation'));
+    const {player} = makeReadyPlayer(recommend);
+    const seed = makeQueuedSong('Seed');
+    player.add(seed);
+    player.setAutoplayEnabled(true);
+    await player.play();
+
+    await expect(player.skip(1)).rejects.toThrow('no autoplay recommendation found');
+    expect(player.getCurrent()).toBe(seed);
+    expect(player.status).toBe(STATUS.PLAYING);
+
+    await player.skip(1);
+    expect(recommend).toHaveBeenCalledTimes(2);
+    expect(player.getCurrent()).toMatchObject({title: 'Recommendation'});
+  });
+
+  it('does not advance after a user pauses while the skip lookup is pending', async () => {
+    const pending = makeDeferred<SongMetadata | null>();
+    const {player} = makeReadyPlayer(vi.fn().mockReturnValue(pending.promise));
+    const seed = makeQueuedSong('Seed');
+    player.add(seed);
+    player.setAutoplayEnabled(true);
+    await player.play();
+
+    const skipped = player.skip(1);
+    player.pause();
+    pending.resolve(makeSong('Late recommendation'));
+    await skipped;
+    expect(player.getCurrent()).toBe(seed);
+    expect(player.status).toBe(STATUS.PAUSED);
+  });
+
   it('prefetches once near the end of a slowed track and adds the next track at idle', async () => {
     const suggestion = makeSong('Recommendation');
     const recommend = vi.fn().mockResolvedValue(suggestion);
