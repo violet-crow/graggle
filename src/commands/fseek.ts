@@ -6,7 +6,7 @@ import PlayerManager from '../managers/player.js';
 import Command from './index.js';
 import {prettyTime} from '../utils/time.js';
 import durationStringToSeconds from '../utils/duration-string-to-seconds.js';
-import {getPlaybackDuration} from '../utils/playback-speed.js';
+import {getPlaybackDuration} from '../utils/playback-effects.js';
 
 @injectable()
 export default class implements Command {

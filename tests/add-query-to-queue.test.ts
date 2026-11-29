@@ -23,6 +23,7 @@ vi.mock('../src/utils/channels.js', () => ({
 
 import AddQueryToQueue from '../src/services/add-query-to-queue.js';
 import Player, {MediaSource, QueuedSong, SongMetadata, STATUS} from '../src/services/player.js';
+import type {PlaybackEffect} from '../src/services/player-types.js';
 
 const GUILD_ID = 'guild-id';
 
@@ -120,15 +121,15 @@ const addToQueue = async (
   {
     immediate = false,
     skip = false,
-    nightcore = false,
-  }: {immediate?: boolean; skip?: boolean; nightcore?: boolean} = {},
+    playbackEffect,
+  }: {immediate?: boolean; skip?: boolean; playbackEffect?: PlaybackEffect} = {},
 ) => service.addToQueue({
   query: 'request',
   addToFrontOfQueue: immediate,
   shuffleAdditions: false,
   shouldSplitChapters: true,
   skipCurrentTrack: skip,
-  nightcore,
+  playbackEffect,
   interaction: interaction as never,
 });
 
@@ -156,27 +157,30 @@ beforeEach(() => {
   dependencyMocks.getMostPopularVoiceChannel.mockReturnValue([{id: 'fallback-voice-channel-id'}]);
 });
 
-describe('AddQueryToQueue nightcore', () => {
-  it('marks each added recording and leaves the existing track in its original mode', async () => {
+describe('AddQueryToQueue playback effects', () => {
+  it.each([
+    ['nightcore', 'Nightcore ×1.35'],
+    ['slowed', 'Slowed + Reverb ×0.8'],
+  ] as const)('assigns %s to each recording in the request', async (playbackEffect, confirmation) => {
     const player = makePausedPlayer(makeQueuedSong('Current song'));
     const {service} = makeService({player, songs: [makeSong('First'), makeSong('Second')]});
     const interaction = makeInteraction();
 
-    await addToQueue(service, interaction, {nightcore: true});
+    await addToQueue(service, interaction, {playbackEffect});
 
-    expect(player.getCurrent()?.nightcore).toBeUndefined();
+    expect(player.getCurrent()?.playbackEffect).toBeUndefined();
     expect(player.getQueue()).toMatchObject([
-      {title: 'First', nightcore: true},
-      {title: 'Second', nightcore: true},
+      {title: 'First', playbackEffect},
+      {title: 'Second', playbackEffect},
     ]);
-    expect(interaction.editReply).toHaveBeenLastCalledWith(expect.stringContaining('Nightcore ×1.35'));
+    expect(interaction.editReply).toHaveBeenLastCalledWith(expect.stringContaining(confirmation));
   });
 
   it.each([{isLive: true}, {source: MediaSource.HLS}])('rejects a request with an unsupported track (%o)', async unsupported => {
     const player = makePausedPlayer(makeQueuedSong('Current song'));
     const {service} = makeService({player, songs: [makeSong('First'), makeSong('Unsupported', unsupported)]});
 
-    await expect(addToQueue(service, makeInteraction(), {nightcore: true})).rejects.toThrow('prerecorded YouTube tracks');
+    await expect(addToQueue(service, makeInteraction(), {playbackEffect: 'slowed'})).rejects.toThrow('prerecorded YouTube tracks');
     expect(player.getQueue()).toEqual([]);
   });
 });

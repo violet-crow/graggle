@@ -536,17 +536,20 @@ describe('Player same-URL entry identity', () => {
   });
 });
 
-describe('Player nightcore seeking', () => {
-  it('seeks through the accelerated timeline while preserving the source chapter bounds', async () => {
+describe('Player effect seeking', () => {
+  it.each([
+    {playbackEffect: 'nightcore', sourceSeek: 57, pastEnd: 61},
+    {playbackEffect: 'slowed', sourceSeek: 46, pastEnd: 102},
+  ] as const)('seeks in the $playbackEffect timeline while preserving chapter bounds', async ({playbackEffect, sourceSeek, pastEnd}) => {
     const {getStream, player} = makeReadyPlayer();
-    const song = makeSong('Nightcore chapter', {nightcore: true, offset: 30, length: 81});
+    const song = makeSong('Chapter', {playbackEffect, offset: 30, length: 81});
     player.add(song);
 
     await player.seek(20);
 
-    expect(getStream).toHaveBeenLastCalledWith(song, {seek: 57, to: 111});
+    expect(getStream).toHaveBeenLastCalledWith(song, {seek: sourceSeek, to: 111});
     expect(player.getPosition()).toBe(20);
-    await expect(player.seek(61)).rejects.toThrow('outside the range of the song');
+    await expect(player.seek(pastEnd)).rejects.toThrow('outside the range of the song');
     expect(getStream).toHaveBeenCalledOnce();
   });
 });
@@ -671,7 +674,7 @@ describe('Player voice ducking', () => {
 });
 
 describe('Player age-restricted fallback preservation', () => {
-  it('preserves Nightcore when replacing an age-restricted entry with its audio fallback', async () => {
+  it.each(['nightcore', 'slowed'] as const)('preserves %s when replacing an age-restricted entry with its audio fallback', async playbackEffect => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fallback = makeSong('Fallback audio', {url: 'fallback-id'});
     const resolver = vi.fn().mockResolvedValue(fallback);
@@ -679,7 +682,7 @@ describe('Player age-restricted fallback preservation', () => {
     const original = makeSong('Age restricted', {
       url: 'restricted-id',
       playlist: {title: 'Requested playlist', source: 'playlist-id'},
-      nightcore: true,
+      playbackEffect,
     });
     player.add(original);
     getStream
@@ -691,7 +694,7 @@ describe('Player age-restricted fallback preservation', () => {
     expect(resolver).toHaveBeenCalledWith(original);
     expect(player.getCurrent()).toMatchObject({
       url: 'fallback-id',
-      nightcore: true,
+      playbackEffect,
       playlist: original.playlist,
       addedInChannelId: original.addedInChannelId,
       requestedBy: original.requestedBy,

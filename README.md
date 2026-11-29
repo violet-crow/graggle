@@ -120,13 +120,13 @@ the queue, and multiple tracks. `/favorites use` uses the same confirmations.
 Keep `{title}` in the play templates and `{count}` in the multiple-track template.
 Each omitted or invalid entry uses Muse's original wording.
 
-### Nightcore playback
+### Playback effects
 
-Use `/play query:<YouTube URL or search> nightcore:true` to play the request
-at 1.35× speed with its pitch raised by the same factor. This works with
-prerecorded YouTube tracks and applies to every track in a playlist request.
-Requests containing livestreams or other audio sources can't use Nightcore.
-Seek times and displayed durations use the faster playback timeline.
+- `/play query:<YouTube URL or search> nightcore:true` plays at 1.35× speed with higher pitch.
+- `/play query:<YouTube URL or search> slowed:true` plays at 0.80× speed with lower pitch and light reverb.
+
+Choose one effect per request. Effects apply to every track in a prerecorded YouTube playlist.
+Seek times and displayed durations use the selected playback speed.
 
 ### Cache
 

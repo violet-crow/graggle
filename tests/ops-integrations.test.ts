@@ -3,6 +3,7 @@ import {promises as fs} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {PassThrough, Readable} from 'node:stream';
+import hasha from 'hasha';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const dependencyMocks = vi.hoisted(() => ({
@@ -760,14 +761,18 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
     }).getStream(song)).rejects.toBeInstanceOf(FfmpegStartupError);
   });
 
-  it('caches accelerated chapters separately and seeks on the correct timeline for each input', async () => {
+  it.each([
+    {playbackEffect: 'nightcore', sourceSeek: 57, filter: /^aresample=48000,asetrate=64800,aresample=48000$/, alternate: 'slowed', namespace: 'nightcore', speed: 1.35},
+    {playbackEffect: 'slowed', sourceSeek: 46, filter: /^aresample=48000,asetrate=38400,aresample=48000,aecho=/, alternate: 'nightcore', namespace: 'slowed-v1', speed: 0.8},
+  ] as const)('caches $playbackEffect separately and seeks on each input timeline', async ({playbackEffect, sourceSeek, filter, alternate, namespace, speed}) => {
     process.env.YT_DLP_PATH = '/fake/yt-dlp';
     dependencyMocks.execa.mockResolvedValue({stdout: JSON.stringify({...JSON.parse(VALID_MEDIA_RESPONSE), is_live: false})});
     const fileCache = {
       getEntryFor: vi.fn()
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({generation: 'nightcore', path: '/cached/nightcore.webm'})
+        .mockResolvedValueOnce({generation: 'processed', path: '/cached/processed.webm'})
         .mockResolvedValueOnce({generation: 'normal', path: '/cached/normal.webm'})
+        .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null),
       createWriteStream: vi.fn(() => new PassThrough()),
     };
@@ -786,31 +791,33 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
       source: MediaSource.Youtube,
       addedInChannelId: 'text-channel-id',
       requestedBy: 'requester-id',
-      nightcore: true,
+      playbackEffect,
     };
 
     const firstPlay = await player.getStream(song, {seek: 30, to: 111});
-    const cachedSeek = await player.getStream(song, {seek: 57, to: 111});
-    const normalSeek = await player.getStream({...song, nightcore: false}, {seek: 57, to: 111});
-    const uncachedSeek = await player.getStream({...song, offset: 111}, {seek: 138, to: 192});
+    const cachedSeek = await player.getStream(song, {seek: sourceSeek, to: 111});
+    const normalSeek = await player.getStream({...song, playbackEffect: undefined}, {seek: 57, to: 111});
+    const uncachedSeek = await player.getStream({...song, offset: 111}, {seek: sourceSeek + 81, to: 192});
+    const alternateSeek = await player.getStream({...song, playbackEffect: alternate}, {seek: 57, to: 111});
 
     const [first, cached, normal, uncached] = dependencyMocks.ffmpeg.mock.results.map(result => (
       result.value as ReturnType<typeof makeFfmpegCommand>
     ));
-    const [nightcoreKey, cachedKey, normalKey, chapterKey] = fileCache.getEntryFor.mock.calls.map(([key]) => key);
-    expect(cachedKey).toBe(nightcoreKey);
-    expect(new Set([nightcoreKey, normalKey, chapterKey]).size).toBe(3);
-    expect(fileCache.createWriteStream).toHaveBeenCalledExactlyOnceWith(nightcoreKey);
+    const [processedKey, cachedKey, normalKey, chapterKey, alternateKey] = fileCache.getEntryFor.mock.calls.map(([key]) => key);
+    expect(processedKey).toBe(hasha(JSON.stringify([namespace, speed, song.url, song.offset, song.length])));
+    expect(cachedKey).toBe(processedKey);
+    expect(new Set([processedKey, normalKey, chapterKey, alternateKey]).size).toBe(4);
+    expect(fileCache.createWriteStream).toHaveBeenCalledExactlyOnceWith(processedKey);
     expect(first.inputOptions.mock.lastCall?.[0].slice(-4)).toEqual(['-ss', '30', '-to', '111']);
-    expect(first.audioFilters).toHaveBeenCalledExactlyOnceWith('aresample=48000,asetrate=64800,aresample=48000');
+    expect(first.audioFilters).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(filter));
     expect(cached.inputOptions).toHaveBeenCalledWith(['-ss', '20']);
     expect(cached.audioFilters).not.toHaveBeenCalled();
     expect(normal.inputOptions).toHaveBeenCalledWith(['-ss', '57', '-to', '111']);
     expect(normal.audioFilters).not.toHaveBeenCalled();
-    expect(uncached.inputOptions.mock.lastCall?.[0].slice(-4)).toEqual(['-ss', '138', '-to', '192']);
+    expect(uncached.inputOptions.mock.lastCall?.[0].slice(-4)).toEqual(['-ss', String(sourceSeek + 81), '-to', '192']);
     expect(uncached.audioFilters).toHaveBeenCalledOnce();
 
-    [firstPlay, cachedSeek, normalSeek, uncachedSeek].forEach(stream => stream.destroy());
+    [firstPlay, cachedSeek, normalSeek, uncachedSeek, alternateSeek].forEach(stream => stream.destroy());
   });
 
   it('destroys an in-progress cache destination when FFmpeg fails during startup', async () => {

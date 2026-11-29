@@ -52,11 +52,22 @@ export default class implements Command {
         .setDescription('skip the currently playing track'))
       .addBooleanOption(option => option
         .setName('nightcore')
-        .setDescription('play recorded YouTube tracks at 1.35× speed with higher pitch'));
+        .setDescription('play recorded YouTube tracks at 1.35× speed with higher pitch'))
+      .addBooleanOption(option => option
+        .setName('slowed')
+        .setDescription('play recorded YouTube tracks at 0.80× speed with lower pitch and reverb'));
   }
 
   public async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     const query = interaction.options.getString('query')!;
+    const nightcore = interaction.options.getBoolean('nightcore');
+    const slowed = interaction.options.getBoolean('slowed');
+
+    if (nightcore && slowed) {
+      throw new Error('Choose either Nightcore or Slowed + Reverb.');
+    }
+
+    const playbackEffect = nightcore ? 'nightcore' : slowed ? 'slowed' : undefined;
 
     await this.addQueryToQueue.addToQueue({
       interaction,
@@ -65,7 +76,7 @@ export default class implements Command {
       shuffleAdditions: interaction.options.getBoolean('shuffle') ?? false,
       shouldSplitChapters: interaction.options.getBoolean('split') ?? false,
       skipCurrentTrack: interaction.options.getBoolean('skip') ?? false,
-      nightcore: interaction.options.getBoolean('nightcore') ?? false,
+      playbackEffect,
     });
   }
 

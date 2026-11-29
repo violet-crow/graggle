@@ -276,21 +276,30 @@ describe('command metadata', () => {
   });
 });
 
-describe('/play nightcore', () => {
-  it.each([true, false, undefined])('passes nightcore:%s to the queue service', async nightcore => {
+describe.each(['nightcore', 'slowed'])('/play %s', option => {
+  it.each([true, false, undefined])('passes %s to the queue service', async value => {
     const addToQueue = vi.fn();
     const command = new Play(undefined as never, {} as never, {addToQueue} as never);
     const {interaction} = makeInteraction({
-      booleans: nightcore === undefined ? {} : {nightcore},
+      booleans: value === undefined ? {} : {[option]: value},
       strings: {query: 'song'},
     });
 
     expect(command.slashCommand.toJSON().options).toEqual(expect.arrayContaining([
-      expect.objectContaining({name: 'nightcore', type: 5, required: false}),
+      expect.objectContaining({name: option, type: 5, required: false}),
     ]));
     await command.execute(interaction);
-    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({nightcore: nightcore ?? false}));
+    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({playbackEffect: value ? option : undefined}));
   });
+});
+
+it('refuses to queue a request that combines Nightcore and Slowed + Reverb', async () => {
+  const addToQueue = vi.fn();
+  const command = new Play(undefined as never, {} as never, {addToQueue} as never);
+  const {interaction} = makeInteraction({booleans: {nightcore: true, slowed: true}, strings: {query: 'song'}});
+
+  await expect(command.execute(interaction)).rejects.toThrow('Choose either');
+  expect(addToQueue).not.toHaveBeenCalled();
 });
 
 describe('/queue', () => {

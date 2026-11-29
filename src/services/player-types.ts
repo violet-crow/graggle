@@ -22,10 +22,12 @@ export interface SongMetadata {
   source: MediaSource;
 }
 
+export type PlaybackEffect = 'nightcore' | 'slowed';
+
 export interface QueuedSong extends SongMetadata {
   addedInChannelId: Snowflake;
   requestedBy: string;
-  nightcore?: boolean;
+  playbackEffect?: PlaybackEffect;
 }
 
 export type AgeRestrictedFallbackResolver = (song: QueuedSong) => Promise<SongMetadata | null>;

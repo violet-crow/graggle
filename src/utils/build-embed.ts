@@ -4,7 +4,7 @@ import Player, {MediaSource, QueuedSong, STATUS} from '../services/player.js';
 import getProgressBar from './get-progress-bar.js';
 import {prettyTime} from './time.js';
 import {truncate} from './string.js';
-import {getPlaybackDuration} from './playback-speed.js';
+import {getPlaybackDuration, getPlaybackEffect} from './playback-effects.js';
 
 const getMaxSongTitleLength = (title: string) => {
   // eslint-disable-next-line no-control-regex
@@ -12,7 +12,7 @@ const getMaxSongTitleLength = (title: string) => {
   return nonASCII.test(title) ? 28 : 48;
 };
 
-const getSongTitle = ({title, url, offset, source, nightcore}: QueuedSong, shouldTruncate = false) => {
+const getSongTitle = ({title, url, offset, source, playbackEffect}: QueuedSong, shouldTruncate = false) => {
   if (source === MediaSource.HLS) {
     return `[${title}](${url})`;
   }
@@ -22,7 +22,8 @@ const getSongTitle = ({title, url, offset, source, nightcore}: QueuedSong, shoul
   const songTitle = shouldTruncate ? truncate(cleanSongTitle, getMaxSongTitleLength(cleanSongTitle)) : cleanSongTitle;
   const youtubeId = url.length === 11 ? url : getYouTubeID(url) ?? '';
 
-  const mode = nightcore ? ' · Nightcore' : '';
+  const effect = getPlaybackEffect(playbackEffect);
+  const mode = effect ? ` · ${effect.label}` : '';
   return `[${songTitle}](https://www.youtube.com/watch?v=${youtubeId}${offset === 0 ? '' : '&t=' + String(offset)})${mode}`;
 };
 

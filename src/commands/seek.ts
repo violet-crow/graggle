@@ -6,7 +6,7 @@ import Command from './index.js';
 import {parseTime, prettyTime} from '../utils/time.js';
 import {SlashCommandBuilder} from '@discordjs/builders';
 import durationStringToSeconds from '../utils/duration-string-to-seconds.js';
-import {getPlaybackDuration} from '../utils/playback-speed.js';
+import {getPlaybackDuration} from '../utils/playback-effects.js';
 
 @injectable()
 export default class implements Command {

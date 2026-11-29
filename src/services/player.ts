@@ -34,14 +34,13 @@ import debug from '../utils/debug.js';
 import {getGuildSettings} from '../utils/get-guild-settings.js';
 import {buildPlayingMessageEmbed} from '../utils/build-embed.js';
 import {getYouTubeMediaSource, YtDlpMediaUnavailableError} from '../utils/yt-dlp.js';
-import {getPlaybackDuration, getPlaybackSpeed, NIGHTCORE_SPEED} from '../utils/playback-speed.js';
+import {getPlaybackDuration, getPlaybackEffect, getPlaybackSpeed, type PlaybackEffectSettings} from '../utils/playback-effects.js';
 import {Setting} from '@prisma/client';
 
 export {DEFAULT_VOLUME, MediaSource, STATUS};
 export type {AgeRestrictedFallbackResolver, PlayerEvents, QueuedPlaylist, QueuedSong, SongMetadata};
 
 const FFMPEG_STARTUP_TIMEOUT_MS = 20_000;
-const NIGHTCORE_FILTER = `aresample=48000,asetrate=${Math.round(48_000 * NIGHTCORE_SPEED)},aresample=48000`;
 
 type SourceRange = {seek?: number; to?: number};
 
@@ -49,8 +48,9 @@ const getFfmpegPlaybackOptions = (
   song: QueuedSong,
   range: SourceRange,
   cached: boolean,
+  effect?: PlaybackEffectSettings,
 ): SourceRange & {audioFilter?: string} => {
-  if (!song.nightcore) {
+  if (!effect) {
     return range;
   }
 
@@ -58,10 +58,10 @@ const getFfmpegPlaybackOptions = (
   const seek = range.seek ?? offset;
   if (cached) {
     // The processed file starts at the chapter or track's source offset.
-    return {seek: (seek - offset) / NIGHTCORE_SPEED};
+    return {seek: (seek - offset) / effect.speed};
   }
 
-  return {seek, to: offset + song.length, audioFilter: NIGHTCORE_FILTER};
+  return {seek, to: offset + song.length, audioFilter: effect.audioFilter};
 };
 
 const sanitizeFfmpegError = (error: unknown) => {
@@ -784,25 +784,26 @@ export default class {
     let shouldCacheVideo = false;
 
     const offset = song.offset ?? 0;
-    // Each nightcore cache entry contains the processed audio for one source range.
-    const cacheKey = song.nightcore ? JSON.stringify(['nightcore', NIGHTCORE_SPEED, song.url, offset, song.length]) : song.url;
+    const effect = getPlaybackEffect(song.playbackEffect);
+    // Each processed cache entry contains one source range in a specific mode.
+    const cacheKey = effect ? JSON.stringify([effect.cacheNamespace, effect.speed, song.url, offset, song.length]) : song.url;
     const cacheHash = this.getHashForCache(cacheKey);
     const cachedEntry = await this.fileCache.getEntryFor(cacheHash);
     let ffmpegInput = cachedEntry?.path;
 
-    const {seek, to, audioFilter} = getFfmpegPlaybackOptions(song, options, Boolean(cachedEntry));
+    const {seek, to, audioFilter} = getFfmpegPlaybackOptions(song, options, Boolean(cachedEntry), effect);
 
     if (!ffmpegInput) {
       const mediaSource = await getYouTubeMediaSource(song.url);
-      if (song.nightcore && mediaSource.isLive) {
-        throw new YtDlpMediaUnavailableError('Nightcore is only available for prerecorded YouTube tracks.');
+      if (effect && mediaSource.isLive) {
+        throw new YtDlpMediaUnavailableError(`${effect.label} is only available for prerecorded YouTube tracks.`);
       }
 
       ffmpegInput = mediaSource.url;
 
       // Don't cache livestreams or long videos
       const MAX_CACHE_LENGTH_SECONDS = 30 * 60; // 30 minutes
-      const startsAtBeginning = song.nightcore ? seek === offset : !seek;
+      const startsAtBeginning = effect ? seek === offset : !seek;
       shouldCacheVideo = !mediaSource.isLive && song.length < MAX_CACHE_LENGTH_SECONDS && startsAtBeginning;
 
       debug(shouldCacheVideo ? 'Caching video' : 'Not caching video');
@@ -959,14 +960,14 @@ export default class {
       return true;
     }
 
-    if (!fallback || fallback.source !== MediaSource.Youtube || fallback.url === song.url || (song.nightcore && fallback.isLive)) {
+    if (!fallback || fallback.source !== MediaSource.Youtube || fallback.url === song.url || (song.playbackEffect && fallback.isLive)) {
       return false;
     }
 
     const {queuePosition} = this;
     const replacement: QueuedSong = {
       ...fallback,
-      ...(song.nightcore ? {nightcore: true} : {}),
+      ...(song.playbackEffect ? {playbackEffect: song.playbackEffect} : {}),
       playlist: song.playlist,
       addedInChannelId: song.addedInChannelId,
       requestedBy: song.requestedBy,
