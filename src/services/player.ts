@@ -36,6 +36,7 @@ import {getGuildSettings} from '../utils/get-guild-settings.js';
 import {buildPlayingMessageEmbed} from '../utils/build-embed.js';
 import {getYouTubeMediaSource, YtDlpMediaUnavailableError} from '../utils/yt-dlp.js';
 import {getPlaybackDuration, getPlaybackEffect, getPlaybackSpeed, type PlaybackEffectSettings} from '../utils/playback-effects.js';
+import {mixTrackAnnouncement, synthesizeTrackAnnouncement} from '../utils/track-announcement.js';
 import {Setting} from '@prisma/client';
 
 export {DEFAULT_VOLUME, MediaSource, STATUS};
@@ -138,6 +139,7 @@ export default class {
   public guildId: string;
   public loopCurrentSong = false;
   public loopCurrentQueue = false;
+  public ttsEnabled = false;
   private currentChannel: VoiceChannel | undefined;
   private queue: QueuedSong[] = [];
   private queuePosition = 0;
@@ -251,6 +253,7 @@ export default class {
     this.playbackAttempts.invalidate();
     this.voiceActivitySessionGeneration++;
     this.setAutoplayEnabled(false);
+    this.ttsEnabled = false;
 
     if (this.voiceConnection) {
       if (this.status === STATUS.PLAYING) {
@@ -767,26 +770,7 @@ export default class {
       }
 
       const stream = await this.getStream(currentSong, {seek: positionSeconds, to});
-      if (!this.playbackAttempts.owns(playback)) {
-        this.destroyStaleStream(stream);
-        return;
-      }
-
-      this.audioPlayer = createAudioPlayer({
-        behaviors: {
-          // Needs to be somewhat high for livestreams
-          maxMissedFrames: 50,
-        },
-      });
-      voiceConnection.subscribe(this.audioPlayer);
-      this.playAudioPlayerResource(this.createAudioStream(stream));
-
-      this.attachListeners();
-
-      this.status = STATUS.PLAYING;
-      this.nowPlaying = currentSong;
-      this.nowPlayingQueueEntryVersion = currentQueueEntryVersion;
-      this.startTrackingPosition(0);
+      await this.startSongPlayback(stream, playback);
     } catch (error: unknown) {
       if (this.playbackAttempts.owns(playback)) {
         this.positionInSeconds = previousPosition;
@@ -801,6 +785,37 @@ export default class {
         allowAgeRestrictedFallback,
       );
     }
+  }
+
+  private async startSongPlayback(stream: Readable, playback: PlayerPlaybackAttemptContext): Promise<void> {
+    if (!this.playbackAttempts.owns(playback)) {
+      this.destroyStaleStream(stream);
+      return;
+    }
+
+    const {song, queueEntryVersion, connection} = playback;
+    const speech = this.ttsEnabled && this.nowPlayingQueueEntryVersion !== queueEntryVersion
+      ? await synthesizeTrackAnnouncement(song)
+      : undefined;
+    if (!this.playbackAttempts.owns(playback)) {
+      this.destroyStaleStream(stream);
+      return;
+    }
+
+    this.audioPlayer = createAudioPlayer({
+      behaviors: {
+        // Needs to be somewhat high for livestreams
+        maxMissedFrames: 50,
+      },
+    });
+    connection.subscribe(this.audioPlayer);
+    this.playAudioPlayerResource(this.createAudioStream(stream, this.ttsEnabled ? speech : undefined));
+    this.attachListeners();
+
+    this.status = STATUS.PLAYING;
+    this.nowPlaying = song;
+    this.nowPlayingQueueEntryVersion = queueEntryVersion;
+    this.startTrackingPosition(0);
   }
 
   private async handlePlaybackError(
@@ -876,6 +891,7 @@ export default class {
         throw new YtDlpMediaUnavailableError(`${effect.label} is only available for prerecorded YouTube tracks.`);
       }
 
+      song.trackTitle ??= mediaSource.trackTitle;
       ffmpegInput = mediaSource.url;
 
       // Don't cache livestreams or long videos
@@ -1045,6 +1061,7 @@ export default class {
     const {queuePosition} = this;
     const replacement: QueuedSong = {
       ...fallback,
+      ...(song.trackTitle ? {trackTitle: song.trackTitle} : {}),
       ...(song.playbackEffect ? {playbackEffect: song.playbackEffect} : {}),
       playlist: song.playlist,
       addedInChannelId: song.addedInChannelId,
@@ -1451,7 +1468,14 @@ export default class {
     });
   }
 
-  private createAudioStream(stream: Readable) {
+  private createAudioStream(stream: Readable, announcement?: Buffer) {
+    if (announcement) {
+      return createAudioResource(mixTrackAnnouncement(stream, announcement), {
+        inputType: StreamType.Raw,
+        inlineVolume: true,
+      });
+    }
+
     return createAudioResource(stream, {
       inputType: StreamType.WebmOpus,
       inlineVolume: true,

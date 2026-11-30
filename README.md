@@ -139,6 +139,16 @@ on, `/skip` looks for a recommendation before advancing if it would exhaust the
 queue. If the lookup finds no eligible track, the current song keeps playing.
 Disconnecting turns autoplay off.
 
+### Spoken track announcements
+
+Run `/tts` in a voice channel to toggle spoken track announcements. Graggle
+says “Now playing” followed by the track name, using the YouTube title when a
+song name is unavailable. The announcement plays over the opening of each
+track with the music lowered briefly. Disconnecting turns announcements off.
+
+The Docker build uses Data Craftsman's [Australian English Piper model](https://huggingface.co/DataCraftsmanAustralia/piper-en_AU-librivox-medium),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ### Cache
 
 By default, Muse limits the total cache size to around 2 GB. If you want to change this, set the environment variable `CACHE_LIMIT`. For example, `CACHE_LIMIT=512MB` or `CACHE_LIMIT=10GB`.

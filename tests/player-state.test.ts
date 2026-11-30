@@ -7,6 +7,8 @@ const dependencyMocks = vi.hoisted(() => ({
   entersState: vi.fn(),
   getGuildSettings: vi.fn(),
   joinVoiceChannel: vi.fn(),
+  mixTrackAnnouncement: vi.fn(),
+  synthesizeTrackAnnouncement: vi.fn(),
 }));
 
 vi.mock('@discordjs/voice', () => ({
@@ -18,7 +20,7 @@ vi.mock('@discordjs/voice', () => ({
     Ready: 'ready',
     Signalling: 'signalling',
   },
-  StreamType: {WebmOpus: 'webm-opus'},
+  StreamType: {WebmOpus: 'webm-opus', Raw: 'raw'},
   createAudioPlayer: dependencyMocks.createAudioPlayer,
   createAudioResource: dependencyMocks.createAudioResource,
   entersState: dependencyMocks.entersState,
@@ -35,6 +37,11 @@ vi.mock('../src/utils/get-guild-settings.js', () => ({
 
 vi.mock('../src/utils/build-embed.js', () => ({
   buildPlayingMessageEmbed: vi.fn(() => ({title: 'playing'})),
+}));
+
+vi.mock('../src/utils/track-announcement.js', () => ({
+  mixTrackAnnouncement: dependencyMocks.mixTrackAnnouncement,
+  synthesizeTrackAnnouncement: dependencyMocks.synthesizeTrackAnnouncement,
 }));
 
 import Player, {MediaSource, QueuedSong, SongMetadata, STATUS} from '../src/services/player.js';
@@ -154,6 +161,7 @@ beforeEach(() => {
     volume: {setVolume: vi.fn()},
   }));
   dependencyMocks.entersState.mockResolvedValue(undefined);
+  dependencyMocks.synthesizeTrackAnnouncement.mockResolvedValue(undefined);
   dependencyMocks.getGuildSettings.mockResolvedValue({
     autoAnnounceNextSong: false,
     secondsToWaitAfterQueueEmpties: 0,
@@ -164,6 +172,69 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe('spoken track announcements', () => {
+  it('mixes once per new queue entry and skips announcements for seek and resume', async () => {
+    const {player} = makeReadyPlayer();
+    const first = makeSong('First upload', {trackTitle: 'First song'});
+    const second = makeSong('Second upload');
+    const mixed = Readable.from([]);
+    dependencyMocks.mixTrackAnnouncement.mockReturnValue(mixed);
+    dependencyMocks.synthesizeTrackAnnouncement.mockResolvedValue(Buffer.from([0, 0]));
+    player.ttsEnabled = true;
+    player.add(first);
+    player.add(second);
+
+    await player.play();
+    expect(dependencyMocks.synthesizeTrackAnnouncement).toHaveBeenCalledExactlyOnceWith(first);
+    expect(dependencyMocks.createAudioResource).toHaveBeenLastCalledWith(mixed, {inputType: 'raw', inlineVolume: true});
+
+    player.pause();
+    await player.play();
+    await player.seek(15);
+    expect(dependencyMocks.synthesizeTrackAnnouncement).toHaveBeenCalledOnce();
+    expect(dependencyMocks.createAudioResource).toHaveBeenLastCalledWith(expect.any(Readable), {inputType: 'webm-opus', inlineVolume: true});
+
+    await player.forward(1);
+    expect(dependencyMocks.synthesizeTrackAnnouncement).toHaveBeenNthCalledWith(2, second);
+    expect(dependencyMocks.mixTrackAnnouncement).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts normal playback when speech is unavailable', async () => {
+    const {player} = makeReadyPlayer();
+    player.ttsEnabled = true;
+    player.add(makeSong('Track'));
+    await player.play();
+
+    expect(player.status).toBe(STATUS.PLAYING);
+    expect(dependencyMocks.mixTrackAnnouncement).not.toHaveBeenCalled();
+    expect(dependencyMocks.createAudioResource).toHaveBeenLastCalledWith(expect.any(Readable), {inputType: 'webm-opus', inlineVolume: true});
+  });
+
+  it('discards pending speech and its audio stream when the session stops', async () => {
+    const {player, getStream, voiceConnection} = makeReadyPlayer();
+    const {promise, resolve} = makeDeferred<Buffer>();
+    const entered = makeDeferred<void>();
+    const {stream, destroy} = makeTrackedStream();
+    getStream.mockResolvedValue(stream);
+    dependencyMocks.synthesizeTrackAnnouncement.mockImplementationOnce(() => {
+      entered.resolve();
+      return promise;
+    });
+    player.ttsEnabled = true;
+    player.add(makeSong('Old track'));
+
+    const play = player.play();
+    await entered.promise;
+    player.stop();
+    resolve(Buffer.from([0, 0]));
+    await play;
+
+    expect(player.ttsEnabled).toBe(false);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(voiceConnection.subscribe).not.toHaveBeenCalled();
+  });
 });
 
 describe('Player forward state transitions', () => {

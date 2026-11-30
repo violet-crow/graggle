@@ -19,6 +19,7 @@ interface YtDlpMediaDownload {
 }
 
 interface YtDlpResponse extends YtDlpMediaDownload {
+  readonly track?: string;
   readonly is_live?: boolean;
   readonly live_status?: string;
   readonly requested_downloads?: readonly YtDlpMediaDownload[];
@@ -28,6 +29,7 @@ export interface YtDlpMediaSource {
   readonly url: string;
   readonly headers: Record<string, string>;
   readonly isLive: boolean;
+  readonly trackTitle?: string;
 }
 
 export interface YtDlpUpdateResult {
@@ -330,10 +332,12 @@ export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlp
         throw new Error('yt-dlp did not return a playable media URL.');
       }
 
+      const trackTitle = typeof response.track === 'string' ? response.track.trim() : '';
       return {
         url: download.url,
         headers: normalizeHeaders(download.http_headers ?? response.http_headers),
         isLive: Boolean(response.is_live ?? (response.live_status === 'is_live')),
+        ...(trackTitle ? {trackTitle} : {}),
       };
     });
   } catch (error: unknown) {

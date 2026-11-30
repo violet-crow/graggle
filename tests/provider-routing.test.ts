@@ -107,7 +107,7 @@ describe('GetSongs provider routing', () => {
     spotifyAPI.getTrack.mockResolvedValue({name: 'Spotify song', artist: 'Spotify artist'});
     youtubeAPI.search.mockResolvedValue(result);
 
-    await expect(getSongs.getSongs(url, 20, false)).resolves.toEqual([result, '']);
+    await expect(getSongs.getSongs(url, 20, false)).resolves.toEqual([[{...result[0], trackTitle: 'Spotify song'}], '']);
     expect(spotifyAPI.getTrack).toHaveBeenCalledWith(url);
     expect(youtubeAPI.search).toHaveBeenCalledWith('"Spotify song" "Spotify artist"', false);
     expect(youtubeAPI.search).not.toHaveBeenCalledWith(url, false);

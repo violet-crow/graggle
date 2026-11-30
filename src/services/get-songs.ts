@@ -180,7 +180,7 @@ export default class {
     let nSongsNotFound = 0;
 
     // Count songs that couldn't be found
-    const songs: SongMetadata[] = searchResults.reduce((accum: SongMetadata[], result) => {
+    const songs: SongMetadata[] = searchResults.reduce((accum: SongMetadata[], result, index) => {
       if (result.status === 'fulfilled') {
         if (result.value.length === 0) {
           nSongsNotFound++;
@@ -189,6 +189,7 @@ export default class {
         for (const v of result.value) {
           accum.push({
             ...v,
+            trackTitle: tracks[index].name,
             ...(playlist ? {playlist} : {}),
           });
         }

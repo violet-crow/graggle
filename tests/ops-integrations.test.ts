@@ -444,6 +444,15 @@ describe('OPS-10 yt-dlp selection and update lifecycle', () => {
 });
 
 describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
+  it('returns the canonical song name when yt-dlp supplies track metadata', async () => {
+    dependencyMocks.execa.mockResolvedValue({stdout: JSON.stringify({
+      ...JSON.parse(VALID_MEDIA_RESPONSE),
+      track: '  Dancing Queen  ',
+    })});
+
+    await expect(getYouTubeMediaSource('abcdefghijk')).resolves.toMatchObject({trackTitle: 'Dancing Queen'});
+  });
+
   it('extracts bounded, unique Mix IDs without using configured account cookies', async () => {
     process.env.YT_DLP_PATH = '/fake/yt-dlp';
     process.env.YT_DLP_COOKIES_PATH = '/fake/unused-cookie-file';

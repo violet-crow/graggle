@@ -112,6 +112,7 @@ const COMMAND_NAMES = [
   'shuffle',
   'skip',
   'stop',
+  'tts',
   'unskip',
   'volume',
 ] as const;

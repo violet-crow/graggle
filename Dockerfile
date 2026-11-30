@@ -60,6 +60,13 @@ FROM base AS runner
 
 WORKDIR /usr/app
 
+RUN python3 -m venv /opt/graggle-tts \
+    && /opt/graggle-tts/bin/pip install --no-cache-dir piper-tts==1.8.0
+
+# Australian Piper voice by Data Craftsman, CC BY 4.0.
+ADD --checksum=sha256:f34849bce64d803d0fe90087766d5d6f2a8215a12edad43e486d77072df7dd41 https://huggingface.co/DataCraftsmanAustralia/piper-en_AU-librivox-medium/resolve/7f35faf19fe1789ece4b14233448f7c04e35a84f/en_AU-librivox-medium.onnx /opt/graggle-tts/en_AU.onnx
+ADD --checksum=sha256:e0d8d381bf3eedeb7483cfa4ab5333d45284d30822bbc93f39fd10dc2935c1c1 https://huggingface.co/DataCraftsmanAustralia/piper-en_AU-librivox-medium/resolve/7f35faf19fe1789ece4b14233448f7c04e35a84f/en_AU-librivox-medium.onnx.json /opt/graggle-tts/en_AU.onnx.json
+
 COPY --from=builder /usr/app/dist ./dist
 COPY --from=dependencies /usr/app/prod_node_modules node_modules
 COPY --from=builder /usr/app/node_modules/.prisma/client ./node_modules/.prisma/client

@@ -37,6 +37,7 @@ import Seek from './commands/seek.js';
 import Shuffle from './commands/shuffle.js';
 import Skip from './commands/skip.js';
 import Stop from './commands/stop.js';
+import Tts from './commands/tts.js';
 import Unskip from './commands/unskip.js';
 import Volume from './commands/volume.js';
 import ThirdParty from './services/third-party.js';
@@ -96,6 +97,7 @@ if (config.SPOTIFY_CLIENT_ID !== '' && config.SPOTIFY_CLIENT_SECRET !== '') {
   Shuffle,
   Skip,
   Stop,
+  Tts,
   Unskip,
   Volume,
 ].forEach(command => {

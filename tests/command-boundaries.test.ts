@@ -52,6 +52,7 @@ import Seek from '../src/commands/seek.js';
 import Shuffle from '../src/commands/shuffle.js';
 import Skip from '../src/commands/skip.js';
 import Stop from '../src/commands/stop.js';
+import Tts from '../src/commands/tts.js';
 import Unskip from '../src/commands/unskip.js';
 import Volume from '../src/commands/volume.js';
 import {buildQueueEmbed} from '../src/utils/build-embed.js';
@@ -142,6 +143,7 @@ const COMMAND_NAMES = [
   'shuffle',
   'skip',
   'stop',
+  'tts',
   'unskip',
   'volume',
 ] as const;
@@ -172,6 +174,7 @@ const makeCommands = () => {
     new Shuffle(playerManager),
     new Skip(playerManager),
     new Stop(playerManager),
+    new Tts(playerManager),
     new Unskip(playerManager),
     new Volume(playerManager),
   ];
@@ -230,6 +233,7 @@ describe('command metadata', () => {
       'shuffle',
       'skip',
       'stop',
+      'tts',
       'unskip',
       'volume',
     ];
@@ -326,6 +330,22 @@ describe('/autoplay', () => {
 
     await expect(new Autoplay(managerFor(player) as never).execute(interaction)).rejects.toThrow('queue a song');
     expect(player.setAutoplayEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('/tts', () => {
+  it('toggles spoken announcements for the next track', async () => {
+    const player = {ttsEnabled: false};
+    const command = new Tts(managerFor(player) as never);
+    const {interaction, reply} = makeInteraction();
+
+    await command.execute(interaction);
+    expect(player.ttsEnabled).toBe(true);
+    expect(reply).toHaveBeenLastCalledWith('Spoken track announcements are on.');
+
+    await command.execute(interaction);
+    expect(player.ttsEnabled).toBe(false);
+    expect(reply).toHaveBeenLastCalledWith('Spoken track announcements are off.');
   });
 });
 
