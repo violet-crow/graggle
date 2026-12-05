@@ -23,7 +23,8 @@ export interface SongMetadata {
   source: MediaSource;
 }
 
-export type PlaybackEffect = 'nightcore' | 'slowed' | 'bassboost';
+export const BASS_BOOST_EFFECTS = ['bassboost', 'bassboost-2', 'bassboost-3', 'bassboost-4', 'bassboost-5'] as const;
+export type PlaybackEffect = 'nightcore' | 'slowed' | typeof BASS_BOOST_EFFECTS[number];
 
 export interface QueuedSong extends SongMetadata {
   addedInChannelId: Snowflake;

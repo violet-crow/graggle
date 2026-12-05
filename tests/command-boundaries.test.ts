@@ -269,6 +269,7 @@ describe('command metadata', () => {
     expect(findOption(serialized.get('remove')!, 'position')).toMatchObject({min_value: 1});
     expect(findOption(serialized.get('remove')!, 'range')).toMatchObject({min_value: 1});
     expect(findOption(serialized.get('volume')!, 'level')).toMatchObject({min_value: 0, max_value: 100});
+    expect(findOption(serialized.get('play')!, 'bassboost-level')).toMatchObject({type: 4, required: false, min_value: 1, max_value: 5});
     expect(findOption(serialized.get('config')!, 'set-wait-after-queue-empties', 'delay')).toMatchObject({min_value: 0});
     expect(findOption(serialized.get('config')!, 'set-reduce-vol-when-voice-target', 'volume')).toMatchObject({min_value: 0, max_value: 100});
     expect(findOption(serialized.get('config')!, 'set-default-volume', 'level')).toMatchObject({min_value: 0, max_value: 100});
@@ -296,6 +297,43 @@ describe.each(['nightcore', 'slowed', 'bassboost'])('/play %s', option => {
     ]));
     await command.execute(interaction);
     expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({playbackEffect: value ? option : undefined}));
+  });
+});
+
+describe('/play bassboost-level', () => {
+  it.each([
+    [1, 'bassboost'],
+    [2, 'bassboost-2'],
+    [3, 'bassboost-3'],
+    [4, 'bassboost-4'],
+    [5, 'bassboost-5'],
+  ])('queues level %s as %s', async (level, effect) => {
+    const addToQueue = vi.fn();
+    const command = new Play(undefined as never, {} as never, {addToQueue} as never);
+    const {interaction} = makeInteraction({
+      strings: {query: 'song'},
+      integers: {'bassboost-level': level},
+      booleans: level === 5 ? {bassboost: true} : {},
+    });
+
+    await command.execute(interaction);
+    expect(addToQueue).toHaveBeenCalledWith(expect.objectContaining({playbackEffect: effect}));
+  });
+
+  it.each([
+    [0, {}, 'level from 1 to 5'],
+    [6, {}, 'level from 1 to 5'],
+    [2.5, {}, 'level from 1 to 5'],
+    [3, {bassboost: false}, 'Set bassboost to true or omit it'],
+    [3, {nightcore: true}, 'Choose one playback effect'],
+    [3, {slowed: true}, 'Choose one playback effect'],
+  ] as const)('rejects level %s with options %j when invalid', async (level, booleans, message) => {
+    const addToQueue = vi.fn();
+    const command = new Play(undefined as never, {} as never, {addToQueue} as never);
+    const {interaction} = makeInteraction({strings: {query: 'song'}, integers: {'bassboost-level': level}, booleans});
+
+    await expect(command.execute(interaction)).rejects.toThrow(message);
+    expect(addToQueue).not.toHaveBeenCalled();
   });
 });
 

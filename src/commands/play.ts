@@ -10,6 +10,7 @@ import getYouTubeAndSpotifySuggestionsFor, {SpotifySuggestionsUnavailableError} 
 import KeyValueCacheProvider from '../services/key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
 import AddQueryToQueue from '../services/add-query-to-queue.js';
+import {BASS_BOOST_EFFECTS, type PlaybackEffect} from '../services/player-types.js';
 
 @injectable()
 export default class implements Command {
@@ -58,14 +59,34 @@ export default class implements Command {
         .setDescription('play recorded YouTube tracks at 0.80× speed with lower pitch and reverb'))
       .addBooleanOption(option => option
         .setName('bassboost')
-        .setDescription('play recorded YouTube tracks with an extreme bass boost and controlled peaks'));
+        .setDescription('play recorded YouTube tracks with Bass Boost at level 1 by default'))
+      .addIntegerOption(option => option
+        .setName('bassboost-level')
+        .setDescription('enable Bass Boost from 1 (original) to 5 (extreme distortion)')
+        .setMinValue(1)
+        .setMaxValue(BASS_BOOST_EFFECTS.length));
   }
 
   public async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     const query = interaction.options.getString('query')!;
-    const [playbackEffect, additionalEffect] = (['nightcore', 'slowed', 'bassboost'] as const)
-      .filter(effect => interaction.options.getBoolean(effect));
+    const bassBoost = interaction.options.getBoolean('bassboost');
+    const bassBoostLevel = interaction.options.getInteger('bassboost-level');
+    const bassBoostEffect = BASS_BOOST_EFFECTS[(bassBoostLevel ?? 1) - 1];
+    if (!bassBoostEffect) {
+      throw new Error('Choose a Bass Boost level from 1 to 5.');
+    }
 
+    if (bassBoost === false && bassBoostLevel !== null) {
+      throw new Error('Set bassboost to true or omit it when choosing a Bass Boost level.');
+    }
+
+    const effects: PlaybackEffect[] = (['nightcore', 'slowed'] as const)
+      .filter(effect => interaction.options.getBoolean(effect));
+    if (bassBoost || bassBoostLevel !== null) {
+      effects.push(bassBoostEffect);
+    }
+
+    const [playbackEffect, additionalEffect] = effects;
     if (additionalEffect) {
       throw new Error('Choose one playback effect per request.');
     }

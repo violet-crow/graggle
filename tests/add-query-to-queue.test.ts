@@ -162,6 +162,7 @@ describe('AddQueryToQueue playback effects', () => {
     ['nightcore', 'Nightcore ×1.35'],
     ['slowed', 'Slowed + Reverb ×0.8'],
     ['bassboost', '(Bass Boost)'],
+    ['bassboost-5', '(Bass Boost Level 5)'],
   ] as const)('assigns %s to each recording in the request', async (playbackEffect, confirmation) => {
     const player = makePausedPlayer(makeQueuedSong('Current song'));
     const {service} = makeService({player, songs: [makeSong('First'), makeSong('Second')]});
