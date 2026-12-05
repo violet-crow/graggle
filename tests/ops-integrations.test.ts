@@ -790,6 +790,7 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
   it.each([
     {playbackEffect: 'nightcore', sourceSeek: 57, filter: /^aresample=48000,asetrate=64800,aresample=48000$/, alternate: 'slowed', namespace: 'nightcore', speed: 1.35},
     {playbackEffect: 'slowed', sourceSeek: 46, filter: /^aresample=48000,asetrate=38400,aresample=48000,aecho=/, alternate: 'nightcore', namespace: 'slowed-v1', speed: 0.8},
+    {playbackEffect: 'bassboost', sourceSeek: 50, filter: /bass=f=120:g=22.*asoftclip=.*alimiter=limit=0\.67/, alternate: 'nightcore', namespace: 'bassboost-v1', speed: 1},
   ] as const)('caches $playbackEffect separately and seeks on each input timeline', async ({playbackEffect, sourceSeek, filter, alternate, namespace, speed}) => {
     process.env.YT_DLP_PATH = '/fake/yt-dlp';
     dependencyMocks.execa.mockResolvedValue({stdout: JSON.stringify({...JSON.parse(VALID_MEDIA_RESPONSE), is_live: false})});

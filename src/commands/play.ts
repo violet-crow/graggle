@@ -55,19 +55,20 @@ export default class implements Command {
         .setDescription('play recorded YouTube tracks at 1.35× speed with higher pitch'))
       .addBooleanOption(option => option
         .setName('slowed')
-        .setDescription('play recorded YouTube tracks at 0.80× speed with lower pitch and reverb'));
+        .setDescription('play recorded YouTube tracks at 0.80× speed with lower pitch and reverb'))
+      .addBooleanOption(option => option
+        .setName('bassboost')
+        .setDescription('play recorded YouTube tracks with an extreme bass boost and controlled peaks'));
   }
 
   public async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     const query = interaction.options.getString('query')!;
-    const nightcore = interaction.options.getBoolean('nightcore');
-    const slowed = interaction.options.getBoolean('slowed');
+    const [playbackEffect, additionalEffect] = (['nightcore', 'slowed', 'bassboost'] as const)
+      .filter(effect => interaction.options.getBoolean(effect));
 
-    if (nightcore && slowed) {
-      throw new Error('Choose either Nightcore or Slowed + Reverb.');
+    if (additionalEffect) {
+      throw new Error('Choose one playback effect per request.');
     }
-
-    const playbackEffect = nightcore ? 'nightcore' : slowed ? 'slowed' : undefined;
 
     await this.addQueryToQueue.addToQueue({
       interaction,

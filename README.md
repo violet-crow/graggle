@@ -124,6 +124,7 @@ Each omitted or invalid entry uses Muse's original wording.
 
 - `/play query:<YouTube URL or search> nightcore:true` plays at 1.35× speed with higher pitch.
 - `/play query:<YouTube URL or search> slowed:true` plays at 0.80× speed with lower pitch and light reverb.
+- `/play query:<YouTube URL or search> bassboost:true` adds an extreme low-end boost with soft saturation and peak limiting.
 
 Choose one effect per request. Effects apply to every track in a prerecorded YouTube playlist.
 Seek times and displayed durations use the selected playback speed.

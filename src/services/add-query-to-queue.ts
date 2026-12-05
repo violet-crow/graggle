@@ -13,7 +13,7 @@ import Config from './config.js';
 import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
 import {responseText} from '../utils/responses.js';
-import {getPlaybackEffect} from '../utils/playback-effects.js';
+import {describePlaybackEffect, getPlaybackEffect} from '../utils/playback-effects.js';
 import type {PlaybackEffect} from './player-types.js';
 
 const isSameQueueEntry = (capturedId: number | null, currentId: number | null) => (
@@ -145,7 +145,7 @@ export default class AddQueryToQueue {
     }
 
     // Build response message
-    const details = [statusMsg, extraMsg, effect ? `${effect.label} ×${effect.speed}` : ''].filter(Boolean).join(', ');
+    const details = [statusMsg, extraMsg, describePlaybackEffect(effect)].filter(Boolean).join(', ');
     const suffix = `${didSkipCurrentTrack ? ' and current track skipped' : ''}${details ? ` (${details})` : ''}`;
     const singleTrack = addToFrontOfQueue ? 'play.next' : 'play.single';
     const template = newSongs.length === 1 ? singleTrack : 'play.multiple';

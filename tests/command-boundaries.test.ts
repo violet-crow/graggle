@@ -282,7 +282,7 @@ describe('command metadata', () => {
   });
 });
 
-describe.each(['nightcore', 'slowed'])('/play %s', option => {
+describe.each(['nightcore', 'slowed', 'bassboost'])('/play %s', option => {
   it.each([true, false, undefined])('passes %s to the queue service', async value => {
     const addToQueue = vi.fn();
     const command = new Play(undefined as never, {} as never, {addToQueue} as never);
@@ -299,12 +299,16 @@ describe.each(['nightcore', 'slowed'])('/play %s', option => {
   });
 });
 
-it('refuses to queue a request that combines Nightcore and Slowed + Reverb', async () => {
+it.each([
+  ['nightcore', 'slowed'],
+  ['nightcore', 'bassboost'],
+  ['slowed', 'bassboost'],
+])('refuses to queue a request that combines %s and %s', async (firstEffect, secondEffect) => {
   const addToQueue = vi.fn();
   const command = new Play(undefined as never, {} as never, {addToQueue} as never);
-  const {interaction} = makeInteraction({booleans: {nightcore: true, slowed: true}, strings: {query: 'song'}});
+  const {interaction} = makeInteraction({booleans: {[firstEffect]: true, [secondEffect]: true}, strings: {query: 'song'}});
 
-  await expect(command.execute(interaction)).rejects.toThrow('Choose either');
+  await expect(command.execute(interaction)).rejects.toThrow('Choose one playback effect');
   expect(addToQueue).not.toHaveBeenCalled();
 });
 

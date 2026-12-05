@@ -23,7 +23,7 @@ export interface SongMetadata {
   source: MediaSource;
 }
 
-export type PlaybackEffect = 'nightcore' | 'slowed';
+export type PlaybackEffect = 'nightcore' | 'slowed' | 'bassboost';
 
 export interface QueuedSong extends SongMetadata {
   addedInChannelId: Snowflake;
